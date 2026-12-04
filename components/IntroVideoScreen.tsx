@@ -1,10 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Image, Animated, StyleSheet } from 'react-native';
+import { View, Image, Animated, StyleSheet, Platform } from 'react-native';
 import { VideoView, useVideoPlayer, VideoSource } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { palette } from '@/constants/theme';
 
 const HOLD_MS = 4500;
+
+// Android only: its default video surface (SurfaceView) flashes black while attaching and when animated views sit on
+// top, which made the intro blink. TextureView composites like a normal view. Passed only on Android, so iOS gets
+// exactly the props it always had.
+const ANDROID_VIDEO_PROPS = Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {};
 
 // Full-screen intro shown the moment the app opens, before the session check
 // even resolves. The base is always the brand orange (same as the native splash screen, so the hand-off is seamless
@@ -74,6 +79,7 @@ export default function IntroVideoScreen({ source, onContinue }: {
                     style={StyleSheet.absoluteFill}
                     contentFit="cover"
                     nativeControls={false}
+                    {...ANDROID_VIDEO_PROPS}
                     onFirstFrameRender={() => setVideoReady(true)}
                 />
             )}

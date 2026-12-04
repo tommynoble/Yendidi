@@ -45,6 +45,14 @@
           "backgroundColor": "#C25327",
           "dark": {
             "backgroundColor": "#C25327"
+          },
+          "android": {
+            "image": "./assets/images/splash-blank.png",
+            "backgroundColor": "#C25327",
+            "dark": {
+              "image": "./assets/images/splash-blank.png",
+              "backgroundColor": "#C25327"
+            }
           }
         }
       ],

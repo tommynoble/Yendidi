@@ -1,6 +1,7 @@
 import React, { useCallback, useRef } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, Animated, Easing } from 'react-native';
+import { View, Text, Animated, Easing, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Compass, Plus, LayoutDashboard, MessageCircle } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Image } from '@/components/AppImage';
@@ -26,6 +27,10 @@ const s = (n: number) => (IS_TABLET ? Math.round(n * 1.2) : n);
 
 export default function TabLayout() {
   const router = useRouter();
+  // Android's nav bar height varies (gesture vs 3-button), so the tab bar there is sized from the real
+  // bottom inset: same 44pt icon row as iPhone, plus whatever the system bar needs. iOS keeps its fixed 88.
+  const insets = useSafeAreaInsets();
+  const tabBarHeight = Platform.OS === 'android' ? s(10) + s(44) + insets.bottom : s(88);
   const isCookMode = useAppStore(state => state.isCookMode);
   const cartCount = useAppStore(state => state.cartItems.reduce((n, i) => n + (i.quantity || 1), 0));
   const currentUserId = useCurrentUserId();
@@ -171,7 +176,7 @@ export default function TabLayout() {
           backgroundColor: palette.canvas,
           borderTopColor: '#DDC1B6',
           borderTopWidth: 1,
-          height: s(88),
+          height: tabBarHeight,
           paddingTop: s(10),
           zIndex: 9999,
           elevation: 24,

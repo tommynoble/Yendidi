@@ -1,8 +1,9 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, ActivityIndicator, Animated, PanResponder, Dimensions, Modal, Pressable } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, ActivityIndicator, Animated, PanResponder, Dimensions, Modal, Pressable, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Star, ChevronRight, ChevronLeft, ChevronDown, Navigation, MapPin, ChefHat, Check, CalendarDays } from 'lucide-react-native';
 import MapView, { Marker, PROVIDER_DEFAULT, Region } from 'react-native-maps';
+import Svg, { Circle, ClipPath, Defs, Image as SvgImage } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useCurrentCity } from '@/lib/useCurrentCity';
@@ -47,6 +48,70 @@ type CookMarker = {
         portions_available?: number | null;
     }[];
 };
+
+// ── Android-only map pin ────────────────────────────────────────────────────────────────────────────
+// iOS uses the original inline <Marker> below, unchanged. On Android, react-native-maps 1.20 (new architecture)
+// snapshots custom markers into cached bitmaps, which cropped our round photo pins (wedges, or only the top-left
+// corner showing). This pin is drawn with SVG circles (a clip path is always exact), has a little padding so
+// nothing touches the bitmap edge, and keeps tracksViewChanges on only until its photo has loaded.
+const IS_ANDROID = Platform.OS === 'android';
+
+function AndroidCookPin({ cook, isSelected, onPress }: { cook: CookMarker; isSelected: boolean; onPress: () => void }) {
+    const raw = cook.listings[0]?.image;
+    const photoUri = raw ? (raw.includes(',') ? raw.split(',')[0].trim() : raw) : null;
+    const size = isSelected ? 62 : 54;
+    const ring = isSelected ? 3 : 2.5;
+    const [imageReady, setImageReady] = useState(!photoUri);
+    const [tracking, setTracking] = useState(true);
+
+    useEffect(() => {
+        setTracking(true);
+        if (!imageReady) return;
+        const t = setTimeout(() => setTracking(false), 400);
+        return () => clearTimeout(t);
+    }, [imageReady, isSelected]);
+
+    return (
+        <Marker
+            coordinate={{ latitude: cook.latitude, longitude: cook.longitude }}
+            onPress={onPress}
+            style={{ zIndex: isSelected ? 100 : 1 }}
+            tracksViewChanges={tracking}
+        >
+            <View style={{ width: 82, alignItems: 'center', paddingTop: 10, paddingBottom: 4 }}>
+                <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+                    <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
+                        <Defs>
+                            <ClipPath id={`pin-${cook.id}`}>
+                                <Circle cx={size / 2} cy={size / 2} r={size / 2 - ring} />
+                            </ClipPath>
+                        </Defs>
+                        <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={isSelected ? palette.accent : '#FFFFFF'} />
+                        <Circle cx={size / 2} cy={size / 2} r={size / 2 - ring} fill={photoUri ? '#F3F4F6' : '#FFF1EC'} />
+                        {photoUri ? (
+                            <SvgImage
+                                href={{ uri: photoUri }}
+                                x={ring}
+                                y={ring}
+                                width={size - ring * 2}
+                                height={size - ring * 2}
+                                preserveAspectRatio="xMidYMid slice"
+                                clipPath={`url(#pin-${cook.id})`}
+                                onLoad={() => setImageReady(true)}
+                            />
+                        ) : null}
+                    </Svg>
+                    {!photoUri && <ChefHat size={22} color={palette.accent} />}
+                </View>
+                {cook.listings[0]?.price !== undefined && (
+                    <View style={{ marginTop: 4, backgroundColor: isSelected ? palette.accent : palette.ink, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, elevation: 3 }}>
+                        <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>₵{cook.listings[0].price}</Text>
+                    </View>
+                )}
+            </View>
+        </Marker>
+    );
+}
 
 export default function ExploreMapScreen() {
     const router = useRouter();
@@ -259,6 +324,9 @@ export default function ExploreMapScreen() {
     const markers = useMemo(() => {
         return filteredCooks.map((cook) => {
             const isSelected = selectedCook?.id === cook.id;
+            if (IS_ANDROID) {
+                return <AndroidCookPin key={cook.id} cook={cook} isSelected={isSelected} onPress={() => selectCook(cook, false)} />;
+            }
 
             return (
                 <Marker
@@ -330,6 +398,9 @@ export default function ExploreMapScreen() {
                 ref={mapRef}
                 style={StyleSheet.absoluteFillObject}
                 provider={PROVIDER_DEFAULT}
+                // Android only: Google's newer renderer caches marker bitmaps at the wrong size with this
+                // react-native-maps version (cropped pins). The legacy renderer redraws them correctly. iOS ignores it.
+                googleRenderer={IS_ANDROID ? 'LEGACY' : undefined}
                 initialRegion={initialRegion}
                 showsUserLocation
                 showsMyLocationButton={false}

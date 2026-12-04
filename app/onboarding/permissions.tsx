@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View } from 'react-native';
+import { View, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { supabase } from '@/lib/supabase';
@@ -7,6 +7,25 @@ import { getLocalUser } from '@/lib/currentUser';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
 import { markPermissionsPrimed } from '@/lib/permissionsOnboarding';
 import { palette } from '@/constants/theme';
+
+// Android-only background version of the location save below. Every failure is swallowed: location is a
+// nice-to-have and must never block or crash onboarding.
+async function saveLocationInBackground() {
+    try {
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const [geo] = await Location.reverseGeocodeAsync({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+        const user = await getLocalUser();
+        if (!user) return;
+        const parts = [geo?.district || geo?.subregion, geo?.city || geo?.region].filter(Boolean);
+        await supabase.from('profiles').update({
+            latitude: loc.coords.latitude,
+            longitude: loc.coords.longitude,
+            location: parts.join(', ') || undefined,
+        }).eq('id', user.id);
+    } catch {
+        // No fix, geocoder unavailable (e.g. emulator) or offline: skip quietly.
+    }
+}
 
 // No pre-screen: the first time a guest gets here, the system's own Location and Notifications pop-ups appear one after
 // the other over a blank page, then the guest lands on the map. Saying no is fine, we just move on.
@@ -19,7 +38,11 @@ export default function PermissionsOnboardingScreen() {
         const run = async () => {
             try {
                 const { status } = await Location.requestForegroundPermissionsAsync();
-                if (status === 'granted') {
+                if (status === 'granted' && Platform.OS === 'android') {
+                    // Android only: a fresh GPS fix can take 10-30s there (indoors, no recent fix), which held guests on
+                    // this blank page. Save it in the background instead. iOS keeps the original awaited flow below.
+                    saveLocationInBackground();
+                } else if (status === 'granted') {
                     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
                     const [geo] = await Location.reverseGeocodeAsync({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
                     const user = await getLocalUser();
