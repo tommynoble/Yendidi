@@ -4,6 +4,12 @@
 # Large binary files not needed for builds
 jq
 
+# Generated native folders. .easignore replaces .gitignore entirely, so these must be listed here too:
+# a local prebuild (e.g. for the simulator) would otherwise be uploaded and EAS would build from its stale
+# Info.plist (wrong version, old icon) instead of regenerating from app.json.
+/ios
+/android
+
 # Local development folders
 node_modules/
 .expo/
