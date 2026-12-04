@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, ActivityIndicator, Share as RNShare, Alert } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Share as RNShare, Alert } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MessageCircle, Share2, Heart, BadgeCheck, MapPin, Star, ChefHat, Clock, Users, Navigation, ChevronDown, ChevronUp, ArrowRight, Leaf, Sun, Moon, Calendar, Utensils, Hourglass, EyeOff } from 'lucide-react-native';
+import { ArrowLeft, MessageCircle, Share2, Heart, BadgeCheck, MapPin, Star, ChefHat, Clock, Users, Navigation, ChevronDown, ChevronUp, ArrowRight, Leaf, Sun, Moon, Calendar, Utensils, Hourglass, EyeOff, Flag } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQuery } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,6 +10,7 @@ import { supabase } from '@/lib/supabase';
 import { formatDistanceToNow, format } from 'date-fns';
 import { palette, type, fonts } from '@/constants/theme';
 import SectionHeader from '@/components/SectionHeader';
+import ReportSheet from '@/components/ReportSheet';
 import { openConversationWithHost } from '@/lib/messaging';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
@@ -20,6 +22,7 @@ export default function CookProfileScreen() {
     const router = useRouter();
     const [bioExpanded, setBioExpanded] = useState(false);
     const [showAllReviews, setShowAllReviews] = useState(false);
+    const [reportReview, setReportReview] = useState<{ id: string; userId: string | null; name: string } | null>(null);
     const [isFavorite, setIsFavorite] = useState(false);
     const [openingChat, setOpeningChat] = useState(false);
     const me = useCurrentUserId();
@@ -547,12 +550,12 @@ export default function CookProfileScreen() {
                                                 ) : (
                                                     <View className={`w-9 h-9 rounded-full items-center justify-center ${idx % 2 === 0 ? 'bg-primary-container' : 'bg-tertiary'}`}>
                                                         <Text className="text-white font-bold font-sans-bold text-body">
-                                                            {(review.profiles?.full_name || 'E')[0].toUpperCase()}
+                                                            {(review.profiles?.full_name || 'G')[0].toUpperCase()}
                                                         </Text>
                                                     </View>
                                                 )}
                                                 <View className="flex-1">
-                                                    <Text className="text-body font-bold text-brand-ink font-sans-bold">{review.profiles?.full_name || 'Eater'}</Text>
+                                                    <Text className="text-body font-bold text-brand-ink font-sans-bold">{review.profiles?.full_name || 'Guest'}</Text>
                                                     <Text className="text-micro text-brand-muted font-sans">
                                                         Verified Guest · {formatDistanceToNow(new Date(review.created_at), { addSuffix: true })}
                                                     </Text>
@@ -566,6 +569,18 @@ export default function CookProfileScreen() {
                                         </View>
                                         {review.comment && (
                                             <Text className="text-body text-brand-muted font-sans italic leading-relaxed pt-1">“{review.comment}”</Text>
+                                        )}
+                                        {review.user_id !== me && (
+                                            <TouchableOpacity
+                                                onPress={() => setReportReview({ id: String(review.id), userId: review.user_id ?? null, name: review.profiles?.full_name || 'this guest' })}
+                                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                                accessibilityRole="button"
+                                                accessibilityLabel="Report this review"
+                                                style={{ alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                                            >
+                                                <Flag size={12} color={palette.muted} />
+                                                <Text style={{ ...type.micro, color: palette.muted }}>Report</Text>
+                                            </TouchableOpacity>
                                         )}
                                     </View>
                                 ))}
@@ -613,6 +628,15 @@ export default function CookProfileScreen() {
                     )}
                 </View>
             </ScrollView>
+
+            <ReportSheet
+                visible={!!reportReview}
+                onClose={() => setReportReview(null)}
+                kind="review"
+                targetId={reportReview?.id ?? ''}
+                ownerId={reportReview?.userId}
+                ownerName={reportReview?.name}
+            />
         </View>
     );
 }

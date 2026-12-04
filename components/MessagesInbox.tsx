@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
-import { View, Text, Image, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, StyleSheet } from 'react-native';
+import { Image } from '@/components/AppImage';
 import ScreenHeader from '@/components/ScreenHeader';
 import { useAppStore } from '@/lib/store';
 import { ArrowLeft, MessageCircle } from 'lucide-react-native';
@@ -40,7 +41,17 @@ export default function MessagesInbox({ showBack = true }: { showBack?: boolean 
   const people = data?.people || {};
   const blockedIds = data?.blockedIds || [];
 
-  const renderItem = ({ item }: { item: Conversation }) => {
+  // An All / Unread filter.
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const unreadCount = conversations.filter((c) => !blockedIds.includes(otherPersonId(c, me as string)) && isUnread(c, me as string)).length;
+  const visible = useMemo(() => {
+    if (!onlyUnread) return conversations;
+    return conversations.filter((c) => !blockedIds.includes(otherPersonId(c, me as string)) && isUnread(c, me as string));
+  }, [conversations, onlyUnread, blockedIds, me]);
+
+  const renderItem = ({ item, index }: { item: Conversation; index: number }) => {
+    const isFirst = index === 0;
+    const isLast = index === visible.length - 1;
     const person = people[otherPersonId(item, me as string)];
     const blocked = blockedIds.includes(otherPersonId(item, me as string));
     const unread = !blocked && isUnread(item, me as string);
@@ -49,25 +60,30 @@ export default function MessagesInbox({ showBack = true }: { showBack?: boolean 
       <TouchableOpacity
         onPress={() => router.push(`/messages/${item.id}`)}
         activeOpacity={0.7}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: palette.surface, borderRadius: 16, padding: 14 }}
+        // One unified list: the rows share a single surface with rounded ends, separated by hairlines instead of a card each.
+        style={{
+          flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: palette.surface, paddingHorizontal: 16, paddingVertical: 14, marginHorizontal: 16,
+          borderTopLeftRadius: isFirst ? 20 : 0, borderTopRightRadius: isFirst ? 20 : 0, borderBottomLeftRadius: isLast ? 20 : 0, borderBottomRightRadius: isLast ? 20 : 0,
+        }}
       >
         {person?.avatarUrl ? (
           <Image source={{ uri: person.avatarUrl }} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: palette.skeleton }} />
         ) : (
-          <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ ...type.section, color: 'white' }}>{name.charAt(0).toUpperCase()}</Text>
+          // No photo: a soft terracotta tint with a dark initial, so it sits comfortably next to real photos.
+          <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(194, 83, 39, 0.14)', alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ ...type.section, color: palette.ink }}>{name.charAt(0).toUpperCase()}</Text>
           </View>
         )}
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <Text numberOfLines={1} style={{ ...type.card, fontFamily: unread ? fonts.bold : fonts.semibold, color: palette.ink, flex: 1 }}>{name}</Text>
-            <Text style={{ ...type.meta, color: palette.muted }}>
+            <Text style={{ ...type.meta, fontFamily: unread ? fonts.bold : fonts.medium, color: unread ? palette.accent : palette.muted }}>
               {item.last_message ? formatDistanceToNowStrict(new Date(item.last_message_at)) : ''}
             </Text>
           </View>
           <Text
             numberOfLines={1}
-            style={{ ...type.body, color: unread ? palette.ink : palette.muted, fontFamily: unread ? fonts.semibold : fonts.regular, marginTop: 2 }}
+            style={{ ...type.body, color: unread ? palette.ink : palette.muted, fontFamily: unread ? fonts.bold : fonts.regular, marginTop: 2 }}
           >
             {blocked
               ? 'You blocked this person'
@@ -77,6 +93,8 @@ export default function MessagesInbox({ showBack = true }: { showBack?: boolean 
           </Text>
         </View>
         {unread && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: palette.accent }} />}
+        {/* Hairline divider, inset so it starts under the text, not under the photo */}
+        {!isLast && <View pointerEvents="none" style={{ position: 'absolute', left: 16 + 48 + 12, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(194, 83, 39, 0.25)' }} />}
       </TouchableOpacity>
     );
   };
@@ -119,10 +137,39 @@ export default function MessagesInbox({ showBack = true }: { showBack?: boolean 
         </View>
       ) : (
         <FlatList
-          data={conversations}
+          data={visible}
           keyExtractor={c => c.id}
           renderItem={renderItem}
-          contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: showBack ? 16 : 120 }}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 18 }}>
+              {/* All / Unread */}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {[{ label: 'All', value: false }, { label: unreadCount > 0 ? `Unread ${unreadCount}` : 'Unread', value: true }].map((f) => {
+                  const active = onlyUnread === f.value;
+                  return (
+                    <TouchableOpacity
+                      key={f.label}
+                      onPress={() => setOnlyUnread(f.value)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={{ paddingHorizontal: 14, paddingVertical: 7, borderRadius: 9999, backgroundColor: active ? palette.accent : palette.surface }}
+                    >
+                      <Text style={{ ...type.body, fontFamily: fonts.bold, color: active ? palette.surface : palette.ink }}>{f.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          }
+          ListEmptyComponent={
+            <View style={{ alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 }}>
+              <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, textAlign: 'center' }}>No unread messages</Text>
+              <Text style={{ ...type.body, color: palette.muted, textAlign: 'center', marginTop: 4 }}>You're all caught up.</Text>
+            </View>
+          }
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: showBack ? 16 : 120 }}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={palette.accent} />}
         />
       )}

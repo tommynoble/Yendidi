@@ -1,9 +1,11 @@
 import React from 'react';
-import { View, Text, Image, TouchableOpacity, Dimensions } from 'react-native';
+import { View, Text, TouchableOpacity, Dimensions } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { ArrowRight } from 'lucide-react-native';
 import { palette, type, fonts } from '@/constants/theme';
+import { CONTENT_W, IS_TABLET } from '@/lib/layout';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCREEN_WIDTH = CONTENT_W;
 
 type HandPickedCardProps = {
     /** small label on the photo, e.g. "Exclusive" */
@@ -19,7 +21,7 @@ type HandPickedCardProps = {
 
 // Card for the "Hand-Picked for You" row, built like our event cards: cream surface with the orange outline and soft
 // shadow, photo on top with an orange tag, then the title, a line of text and a solid orange button.
-export default function HandPickedCard({ tag, title, subtitle, cta, imageUrl, onPress, width = SCREEN_WIDTH * 0.68 }: HandPickedCardProps) {
+export default function HandPickedCard({ tag, title, subtitle, cta, imageUrl, onPress, width = IS_TABLET ? 340 : SCREEN_WIDTH * 0.68 }: HandPickedCardProps) {
     return (
         <View
             style={{
@@ -39,7 +41,7 @@ export default function HandPickedCard({ tag, title, subtitle, cta, imageUrl, on
                 style={{ flex: 1, backgroundColor: palette.surface, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}
             >
                 <View style={{ height: 180, backgroundColor: '#F2DFD7' }}>
-                    <Image source={{ uri: imageUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                    <Image source={{ uri: imageUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                     <View style={{ position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 9999, backgroundColor: palette.accent, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
                         <Text style={{ ...type.micro, fontSize: 10, lineHeight: 13, fontFamily: fonts.bold, color: '#FFFFFF', letterSpacing: 0.6, textTransform: 'uppercase' }}>{tag}</Text>
                     </View>

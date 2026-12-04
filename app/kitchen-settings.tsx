@@ -1,6 +1,9 @@
+import { SPECIALTIES as SHARED_SPECIALTIES, normalizeSpecialties } from '@/constants/specialties';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Image, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MAX_CONTENT_WIDTH } from '@/lib/layout';
 import { ArrowLeft, MapPin, Navigation, Camera, User, Phone, Mail, Pencil, BadgeCheck, ShieldCheck, Star, Asterisk, Save, ExternalLink, CircleHelp, X, Plus, Wheat, Soup, Utensils, Flame, Apple } from 'lucide-react-native';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
 import ForkKnifeIcon from '@/components/ForkKnifeIcon';
@@ -8,18 +11,14 @@ import ServiceZone from '@/components/ServiceZone';
 import HostHatIcon from '@/components/HostHatIcon';
 import { useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import * as ImagePicker from 'expo-image-picker';
 import { decode } from 'base64-arraybuffer';
+import { shrinkForUpload, PHOTO_MAX_EDGE } from '@/lib/imageUpload';
 import { palette, fonts } from '@/constants/theme';
 
-// `value` is what is stored on the profile (unchanged); icons match the category pills on the eater home screen.
-const SPECIALTIES = [
-    { value: 'Rice Dishes 🍚', label: 'Rice Dishes', Icon: Wheat },
-    { value: 'Soups & Stews 🍲', label: 'Soups & Stews', Icon: Soup },
-    { value: 'Swallows & Solids 🥣', label: 'Swallows & Solids', Icon: Utensils },
-    { value: 'Grills & Sides 🍢', label: 'Grills & Sides', Icon: Flame },
-    { value: 'Snacks & Drinks 🍹', label: 'Snacks & Drinks', Icon: Apple },
-];
+// The same food list guests pick from at sign-up (constants/specialties.ts). `value` is the option id stored on the profile.
+const SPECIALTIES = SHARED_SPECIALTIES.map((o) => ({ value: o.id, label: o.label, Icon: o.icon }));
 
 const BIO_LIMIT = 300;
 const MAX_PHOTOS = 6;
@@ -96,7 +95,7 @@ export default function KitchenSettingsScreen() {
                 setLocation(data.location || '');
                 setCoords(data.latitude != null && data.longitude != null ? { lat: Number(data.latitude), lng: Number(data.longitude) } : null);
                 setLocationDescription(data.location_description || '');
-                setSpecialties(data.specialties || []);
+                setSpecialties(normalizeSpecialties(data.specialties));
                 setExampleDishes(
                     data.example_dishes
                         ? data.example_dishes.split(',').map((d: string) => d.trim()).filter(Boolean)
@@ -161,21 +160,22 @@ export default function KitchenSettingsScreen() {
             quality: 0.8,
             base64: true,
         });
-        if (result.canceled) return;
-        const assets = result.assets.filter(a => a.base64);
-        if (!assets.length) return;
+        if (result.canceled || !result.assets.length) return;
 
         setImageUploading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not logged in');
 
             const urls: string[] = [];
-            for (const [i, asset] of assets.entries()) {
+            for (const [i, asset] of result.assets.entries()) {
+                // shrink first: a full phone photo is several MB, a card only needs ~1280 px
+                const b64 = await shrinkForUpload(asset, PHOTO_MAX_EDGE);
+                if (!b64) continue;
                 const filePath = `${user.id}/kitchen_${Date.now()}_${i}.jpg`;
                 const { error: uploadError } = await supabase.storage
                     .from('avatars')
-                    .upload(filePath, decode(asset.base64 as string), { contentType: 'image/jpeg', upsert: true });
+                    .upload(filePath, decode(b64), { contentType: 'image/jpeg', upsert: true });
                 if (uploadError) throw uploadError;
                 urls.push(supabase.storage.from('avatars').getPublicUrl(filePath).data.publicUrl);
             }
@@ -196,7 +196,7 @@ export default function KitchenSettingsScreen() {
                 style: 'destructive',
                 onPress: async () => {
                     try {
-                        const { data: { user } } = await supabase.auth.getUser();
+                        const user = await getLocalUser();
                         if (!user) throw new Error('Not logged in');
                         await persistPhotos(user.id, photos.filter(u => u !== url));
                     } catch (err: any) {
@@ -219,7 +219,7 @@ export default function KitchenSettingsScreen() {
 
         setSaving(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not authenticated');
 
             const { error } = await supabase
@@ -291,7 +291,7 @@ export default function KitchenSettingsScreen() {
     const fieldText = { fontFamily: fonts.regular, fontSize: 15, color: palette.ink, flex: 1 };
     const areaBox = { ...fieldBox, alignItems: 'flex-start' as const, paddingVertical: 12 };
     const areaText = { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22, color: palette.ink, flex: 1, textAlignVertical: 'top' as const };
-    const PHOTO = Math.floor((screenWidth - 32 - 20) / 3);
+    const PHOTO = Math.floor((Math.min(screenWidth, MAX_CONTENT_WIDTH) - 32 - 20) / 3);
     const idDate = idVerifiedAt ? new Date(idVerifiedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : null;
 
     return (

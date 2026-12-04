@@ -6,8 +6,10 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, ArrowRight, Mail, Search, X } from 'lucide-react-native';
+import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { IS_TABLET } from '@/lib/layout';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import type { User } from '@supabase/supabase-js';
@@ -56,16 +58,50 @@ WebBrowser.maybeCompleteAuthSession();
 
 // Phone (SMS) sign-in is switched off for now: only email and Google show. Set to true to bring the Phone tab back.
 const PHONE_SIGN_IN_ENABLED = false;
+// Not built yet, so hidden. Turn on when it works.
+const WHATSAPP_SIGN_IN_ENABLED = false;
+
+// Sign in with Apple is a native module. A phone running a build from before it was added doesn't have it, and loading it would crash,
+// so it is loaded carefully and the Apple button only shows when it is really there (see appleAvailable below).
+let AppleAuthentication: any = null;
+try {
+    AppleAuthentication = require('expo-apple-authentication');
+} catch {
+    AppleAuthentication = null;
+}
 
 type AuthMode = 'phone' | 'otp' | 'name' | 'splash';
 type AuthMethod = 'phone' | 'email';
 
+// The one account Apple's reviewer signs in with. It has no inbox: the code is checked by the reviewer-login function (see supabase/functions/reviewer-login).
+const REVIEW_EMAIL = 'reviewer@yendidii.com';
+const isReviewEmail = (value: string) => value.trim().toLowerCase() === REVIEW_EMAIL;
+
 const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
+// iPad: width of the centred sign-in form.
+const TABLET_FORM_WIDTH = 600;
+
+// Back arrow above each step's heading. Phone: the plain arrow, unchanged.
+// iPad: a brand-peach circle with an orange arrow (same peach as the welcome page's icon chip), its left edge on the heading's.
+const backButtonStyle = IS_TABLET
+    ? { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFDBCD', alignItems: 'center', justifyContent: 'center', marginBottom: 28 } as const
+    : { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8, marginBottom: 20 } as const;
+const backArrowColor = IS_TABLET ? palette.accent : '#2D241E';
 
 export default function AuthScreen() {
     const router = useRouter();
     const { setCookMode, setUserName: setStoreName } = useAppStore();
     const [googleLoading, setGoogleLoading] = useState(false);
+    const [appleLoading, setAppleLoading] = useState(false);
+    const [appleAvailable, setAppleAvailable] = useState(false);
+    useEffect(() => {
+        let alive = true;
+        if (Platform.OS === 'ios' && AppleAuthentication) {
+            AppleAuthentication.isAvailableAsync().then((ok: boolean) => { if (alive) setAppleAvailable(!!ok); }).catch(() => {});
+        }
+        return () => { alive = false; };
+    }, []);
     const [mode, setMode] = useState<AuthMode>('phone');
     const [authMethod, setAuthMethod] = useState<AuthMethod>(PHONE_SIGN_IN_ENABLED ? 'phone' : 'email');
     const [phoneNumber, setPhoneNumber] = useState('');
@@ -173,6 +209,9 @@ export default function AuthScreen() {
                 if (error) throw error;
                 AsyncStorage.setItem('lastPhoneNumber', phoneNumber);
                 setLastSentPhone(fullPhone);
+            } else if (isReviewEmail(email)) {
+                // The review account has no inbox, so no email is sent: go straight to the code screen.
+                setLastSentEmail(email);
             } else {
                 const { error } = await supabase.auth.signInWithOtp({ email });
                 if (error) throw error;
@@ -208,8 +247,10 @@ export default function AuthScreen() {
         // not from the profile, because a profile row can already exist with a name for a brand-new account
         // (e.g. one created automatically), which used to send new people straight into the app.
         const confirmedAt = authUser.email_confirmed_at || authUser.phone_confirmed_at || authUser.confirmed_at;
-        const isFirstSignIn = !!confirmedAt && !!authUser.last_sign_in_at
-            && Math.abs(new Date(authUser.last_sign_in_at).getTime() - new Date(confirmedAt).getTime()) < 2 * 60 * 1000;
+        // The App Store review account is signed in over and over, so it always counts as a first sign-in: it goes through the onboarding
+        // questions every time, and the reviewer sees the full first-run experience.
+        const isFirstSignIn = isReviewEmail(authUser.email || '') || (!!confirmedAt && !!authUser.last_sign_in_at
+            && Math.abs(new Date(authUser.last_sign_in_at).getTime() - new Date(confirmedAt).getTime()) < 2 * 60 * 1000);
 
         if (fullName && isFirstSignIn) {
             // Brand-new account that already has a name: skip the name step, but still run the onboarding questions.
@@ -226,7 +267,7 @@ export default function AuthScreen() {
         }
     };
 
-    // WhatsApp and Apple sign-in are in the design but not built yet.
+    // WhatsApp sign-in is in the design but not built yet.
     const handleComingSoon = (name: string) => {
         Alert.alert('Coming soon', `${name} sign-in isn't available yet. Please continue with Google or your email.`);
     };
@@ -235,7 +276,8 @@ export default function AuthScreen() {
         if (googleLoading || loading) return;
         setGoogleLoading(true);
         try {
-            const redirectTo = Linking.createURL('auth/callback');
+            // A fixed link (the app's own scheme), so it is the same in the dev build and the real app and Supabase's allow-list can hold it.
+            const redirectTo = 'yendidii://auth/callback';
             const { data, error } = await supabase.auth.signInWithOAuth({
                 provider: 'google',
                 options: { redirectTo, skipBrowserRedirect: true },
@@ -277,14 +319,50 @@ export default function AuthScreen() {
         }
     };
 
+    const handleAppleSignIn = async () => {
+        if (appleLoading || googleLoading || loading || !AppleAuthentication) return;
+        setAppleLoading(true);
+        try {
+            const credential = await AppleAuthentication.signInAsync({
+                requestedScopes: [
+                    AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+                    AppleAuthentication.AppleAuthenticationScope.EMAIL,
+                ],
+            });
+            if (!credential.identityToken) throw new Error('Apple did not send back a sign-in token. Please try again.');
+
+            const { data, error } = await supabase.auth.signInWithIdToken({ provider: 'apple', token: credential.identityToken });
+            if (error) throw error;
+            if (!data?.user) throw new Error('Apple sign-in did not finish. Please try again.');
+
+            // Apple only sends the name the very first time, so it is passed along now. Without it the name step asks for it.
+            const appleName = [credential.fullName?.givenName, credential.fullName?.familyName].filter(Boolean).join(' ').trim() || undefined;
+            await routeAfterSignIn(data.user, appleName);
+        } catch (error: any) {
+            if (error?.code === 'ERR_REQUEST_CANCELED') return; // they closed Apple's sheet: nothing to do
+            Alert.alert('Apple sign-in failed', error?.message || 'Please try again, or use a code instead.');
+        } finally {
+            setAppleLoading(false);
+        }
+    };
+
     const handleVerifyCode = async () => {
         if (loading) return;
         setLoading(true);
         try {
             const token = otp.join('');
-            const { data, error } = authMethod === 'phone'
-                ? await supabase.auth.verifyOtp({ phone: lastSentPhone || getFullPhoneNumber(), token, type: 'sms' })
-                : await supabase.auth.verifyOtp({ email: lastSentEmail || email, token, type: 'email' });
+            let data, error;
+            if (authMethod === 'email' && isReviewEmail(lastSentEmail || email)) {
+                // App Store review account: the server checks the fixed code and hands back a one-time token for a real session.
+                const reply = await supabase.functions.invoke('reviewer-login', { body: { email: lastSentEmail || email, code: token } });
+                const tokenHash = (reply.data as any)?.token_hash;
+                if (reply.error || !tokenHash) throw new Error('invalid review code');
+                ({ data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'email' }));
+            } else {
+                ({ data, error } = authMethod === 'phone'
+                    ? await supabase.auth.verifyOtp({ phone: lastSentPhone || getFullPhoneNumber(), token, type: 'sms' })
+                    : await supabase.auth.verifyOtp({ email: lastSentEmail || email, token, type: 'email' }));
+            }
             if (error) throw error;
             if (data.session?.user) await routeAfterSignIn(data.session.user);
         } catch (error: any) {
@@ -330,12 +408,13 @@ export default function AuthScreen() {
         <>
             <SafeAreaView style={{ flex: 1, backgroundColor: palette.canvas }} edges={['top', 'bottom']}>
                 <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-                    <Pressable style={{ flex: 1 }} onPress={Keyboard.dismiss}>
+                    {/* iPad: a centred form of normal width instead of buttons stretched across the whole screen */}
+                    <Pressable style={{ flex: 1, width: '100%', maxWidth: IS_TABLET ? TABLET_FORM_WIDTH : undefined, alignSelf: 'center', justifyContent: IS_TABLET ? 'center' : undefined }} onPress={Keyboard.dismiss}>
 
                         {mode === 'phone' ? (
-                            <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }}>
-                                <TouchableOpacity style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8, marginBottom: 20 }} onPress={() => router.back()}>
-                                    <ArrowLeft size={24} color="#2D241E" />
+                            <View style={{ flex: IS_TABLET ? undefined : 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }}>
+                                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" style={backButtonStyle} onPress={() => router.back()}>
+                                    <ArrowLeft size={24} color={backArrowColor} />
                                 </TouchableOpacity>
 
                                 <Text style={{ ...type.hero, color: palette.ink, marginBottom: 6, letterSpacing: -0.3 }}>
@@ -343,6 +422,7 @@ export default function AuthScreen() {
                                 </Text>
                                 <Text style={{ ...type.card, fontFamily: fonts.regular, color: palette.muted, marginBottom: 24 }}>We'll send you a verification code</Text>
 
+                                {WHATSAPP_SIGN_IN_ENABLED && (
                                 <TouchableOpacity
                                     onPress={() => handleComingSoon('WhatsApp')}
                                     activeOpacity={0.85}
@@ -353,13 +433,14 @@ export default function AuthScreen() {
                                     </Svg>
                                     <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: '#FFFFFF' }}>Continue with WhatsApp</Text>
                                 </TouchableOpacity>
+                                )}
 
-                                <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
+                                <View style={{ gap: 12, marginTop: WHATSAPP_SIGN_IN_ENABLED ? 16 : 0 }}>
                                     <TouchableOpacity
                                         onPress={handleGoogleSignIn}
                                         disabled={googleLoading || loading}
                                         activeOpacity={0.85}
-                                        style={{ flex: 1, height: 56, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(221,193,182,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: googleLoading ? 0.6 : 1 }}
+                                        style={{ height: 56, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(221,193,182,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: googleLoading ? 0.6 : 1 }}
                                     >
                                         <Svg width={20} height={20} viewBox="70.06 292.61 20 20">
                                             <Path d="M88.8601 302.818C88.8601 302.168 88.8017 301.543 88.6934 300.943H80.0601V304.493H84.9934C84.7767 305.635 84.1267 306.602 83.1517 307.252V309.56H86.1267C87.8601 307.96 88.8601 305.61 88.8601 302.818" fill="#4285F4" />
@@ -370,16 +451,19 @@ export default function AuthScreen() {
                                         <Text style={{ fontFamily: fonts.semibold, fontSize: 16, color: palette.ink }}>Google</Text>
                                     </TouchableOpacity>
 
-                                    <TouchableOpacity
-                                        onPress={() => handleComingSoon('Apple')}
-                                        activeOpacity={0.85}
-                                        style={{ flex: 1, height: 56, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(221,193,182,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}
-                                    >
-                                        <Svg width={18} height={19} viewBox="258.5 294.5 16 17">
-                                            <Path d="M271.862 308.86C271.17 309.893 270.437 310.902 269.32 310.918C268.203 310.943 267.845 310.26 266.578 310.26C265.303 310.26 264.912 310.902 263.853 310.943C262.762 310.985 261.937 309.843 261.237 308.835C259.812 306.777 258.72 302.985 260.187 300.435C260.912 299.168 262.212 298.368 263.62 298.343C264.687 298.327 265.703 299.068 266.362 299.068C267.012 299.068 268.245 298.177 269.537 298.31C270.078 298.335 271.595 298.527 272.57 299.96C272.495 300.01 270.762 301.027 270.778 303.135C270.803 305.652 272.987 306.493 273.012 306.502C272.987 306.56 272.662 307.702 271.862 308.86M269.578 297.927C270.095 297.302 270.445 296.427 270.353 295.552C269.603 295.585 268.703 296.052 268.162 296.677C267.687 297.227 267.278 298.118 267.387 298.977C268.212 299.043 269.062 298.552 269.578 297.927" fill="#231915" />
-                                        </Svg>
-                                        <Text style={{ fontFamily: fonts.semibold, fontSize: 16, color: palette.ink }}>Apple</Text>
-                                    </TouchableOpacity>
+                                    {appleAvailable && (
+                                        <TouchableOpacity
+                                            onPress={handleAppleSignIn}
+                                            disabled={appleLoading || googleLoading || loading}
+                                            activeOpacity={0.85}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Continue with Apple"
+                                            style={{ height: 56, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(221,193,182,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: appleLoading ? 0.6 : 1 }}
+                                        >
+                                            <Ionicons name="logo-apple" size={22} color="#000000" />
+                                            <Text style={{ fontFamily: fonts.semibold, fontSize: 16, color: palette.ink }}>Continue with Apple</Text>
+                                        </TouchableOpacity>
+                                    )}
                                 </View>
 
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, marginVertical: 24 }}>
@@ -427,7 +511,7 @@ export default function AuthScreen() {
                                                 value={formatPhoneDisplay(phoneNumber)}
                                                 onChangeText={(text) => setPhoneNumber(text.replace(/\s/g, ''))}
                                                 maxLength={15}
-                                                style={{ flex: 1, ...type.card, fontFamily: fonts.regular, color: palette.ink }}
+                                                style={{ flex: 1, fontFamily: fonts.regular, fontSize: 16, color: palette.ink, paddingVertical: 0 }}
                                             />
                                         </View>
                                     </View>
@@ -444,7 +528,7 @@ export default function AuthScreen() {
                                             onChangeText={setEmail}
                                             returnKeyType="go"
                                             onSubmitEditing={handleSendCode}
-                                            style={{ flex: 1, ...type.card, fontFamily: fonts.regular, color: palette.ink }}
+                                            style={{ flex: 1, fontFamily: fonts.regular, fontSize: 16, color: palette.ink, paddingVertical: 0 }}
                                         />
                                     </View>
                                 )}
@@ -471,22 +555,22 @@ export default function AuthScreen() {
 
                                 <Text style={{ ...type.body, fontFamily: fonts.regular, color: palette.ink, textAlign: 'center', lineHeight: 22, marginTop: 24, paddingHorizontal: 24 }}>
                                     By continuing, you agree to our{' '}
-                                    <Text style={{ fontFamily: fonts.bold, color: '#D4693A' }}>Terms</Text>
-                                    {' '}and{' '}
-                                    <Text style={{ fontFamily: fonts.bold, color: '#D4693A' }}>Privacy</Text>.
+                                    <Text onPress={() => Linking.openURL('https://yendidii.com/terms')} accessibilityRole="link" style={{ fontFamily: fonts.bold, color: '#D4693A' }}>Terms</Text>
+                                    {', which prohibit harassment, spam and abusive behavior, and our '}
+                                    <Text onPress={() => Linking.openURL('https://yendidii.com/privacy-policy')} accessibilityRole="link" style={{ fontFamily: fonts.bold, color: '#D4693A' }}>Privacy Policy</Text>.
                                 </Text>
                             </View>
 
                         ) : mode === 'otp' ? (
-                            <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }}>
-                                <TouchableOpacity style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8, marginBottom: 20 }} onPress={() => setMode('phone')}>
-                                    <ArrowLeft size={24} color="#2D241E" />
+                            <View style={{ flex: IS_TABLET ? undefined : 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }}>
+                                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" style={backButtonStyle} onPress={() => setMode('phone')}>
+                                    <ArrowLeft size={24} color={backArrowColor} />
                                 </TouchableOpacity>
 
-                                <Text style={{ ...type.hero, color: palette.ink, marginBottom: 6, letterSpacing: -0.3 }}>
+                                <Text style={{ ...type.hero, color: palette.ink, marginBottom: IS_TABLET ? 10 : 6, letterSpacing: -0.3 }}>
                                     {authMethod === 'phone' ? 'Verify your number' : 'Verify your email'}
                                 </Text>
-                                <Text style={{ ...type.card, fontFamily: fonts.regular, color: palette.muted, marginBottom: 32, lineHeight: 22 }}>
+                                <Text style={{ ...type.card, fontFamily: fonts.regular, color: palette.muted, marginBottom: IS_TABLET ? 44 : 32, lineHeight: IS_TABLET ? 26 : 22 }}>
                                     Enter the 6-digit code sent to{'\n'}
                                     <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', color: palette.ink }}>
                                         {authMethod === 'phone' ? `${selectedCountry.code} ${formatPhoneDisplay(phoneNumber)}` : email}
@@ -494,16 +578,16 @@ export default function AuthScreen() {
                                 </Text>
 
                                 {/* OTP Grid */}
-                                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 28 }}>
+                                <View style={{ flexDirection: 'row', gap: IS_TABLET ? 14 : 8, marginBottom: IS_TABLET ? 36 : 28 }}>
                                     {otp.map((digit, index) => (
-                                        <View key={index} style={{ flex: 1, height: 56, backgroundColor: digit ? palette.surface : palette.surface, borderRadius: 14, borderWidth: 1.5, borderColor: digit ? palette.accent : '#DDC1B6', alignItems: 'center', justifyContent: 'center' }}>
+                                        <View key={index} style={{ flex: 1, height: IS_TABLET ? 68 : 56, backgroundColor: digit ? palette.surface : palette.surface, borderRadius: 14, borderWidth: 1.5, borderColor: digit ? palette.accent : '#DDC1B6', alignItems: 'center', justifyContent: 'center' }}>
                                             <TextInput
                                                 ref={ref => { otpRefs.current[index] = ref; }}
                                                 value={digit}
                                                 onChangeText={(value) => handleOtpChange(value, index)}
                                                 keyboardType="number-pad"
                                                 maxLength={index === 0 ? 6 : 1}
-                                                style={{ ...type.section, color: palette.ink, textAlign: 'center', width: '100%', height: '100%' }}
+                                                style={{ fontFamily: fonts.bold, fontSize: 20, color: palette.ink, textAlign: 'center', width: '100%', height: '100%', paddingVertical: 0 }}
                                                 textContentType="oneTimeCode"
                                                 autoComplete="one-time-code"
                                                 onKeyPress={({ nativeEvent }) => {
@@ -514,7 +598,7 @@ export default function AuthScreen() {
                                     ))}
                                 </View>
 
-                                <TouchableOpacity onPress={handleSendCode} disabled={loading || resendCooldown > 0} style={{ marginBottom: 32 }}>
+                                <TouchableOpacity onPress={handleSendCode} disabled={loading || resendCooldown > 0} style={{ marginBottom: IS_TABLET ? 48 : 32 }}>
                                     <Text style={{ ...type.body, fontFamily: fonts.semibold, color: resendCooldown > 0 ? palette.muted : palette.accent, textAlign: 'center' }}>
                                         {resendCooldown > 0 ? `Resend Code in ${resendCooldown}s` : 'Resend Code'}
                                     </Text>
@@ -571,7 +655,7 @@ export default function AuthScreen() {
                                     placeholderTextColor={palette.muted}
                                     value={countrySearch}
                                     onChangeText={setCountrySearch}
-                                    style={{ flex: 1, ...type.card, fontFamily: fonts.regular, color: palette.ink }}
+                                    style={{ flex: 1, fontFamily: fonts.regular, fontSize: 16, color: palette.ink, paddingVertical: 0 }}
                                     autoCorrect={false}
                                 />
                             </View>
@@ -586,7 +670,7 @@ export default function AuthScreen() {
                                         onPress={() => { setSelectedCountry(item); setShowCountryPicker(false); setCountrySearch(''); }}
                                     >
                                         <Text style={{ fontSize: 22 }}>{item.flag}</Text>
-                                        <Text style={{ flex: 1, ...type.card, fontFamily: fonts.regular, color: palette.ink }}>{item.name}</Text>
+                                        <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 16, color: palette.ink, paddingVertical: 0 }}>{item.name}</Text>
                                         <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.muted }}>{item.code}</Text>
                                     </TouchableOpacity>
                                 )}
@@ -616,8 +700,8 @@ const UserProfileForm = React.memo(({ onBack, onSubmit, loading }: { onBack: () 
 
     return (
         <View style={{ flex: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32 }}>
-            <TouchableOpacity style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8, marginBottom: 20 }} onPress={onBack}>
-                <ArrowLeft size={24} color="#2D241E" />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" style={backButtonStyle} onPress={onBack}>
+                <ArrowLeft size={24} color={backArrowColor} />
             </TouchableOpacity>
 
             <Text style={{ ...type.hero, color: palette.ink, marginBottom: 6, letterSpacing: -0.3 }}>What's your name?</Text>
@@ -634,7 +718,7 @@ const UserProfileForm = React.memo(({ onBack, onSubmit, loading }: { onBack: () 
                             placeholderTextColor={palette.muted}
                             value={value}
                             onChangeText={setter}
-                            style={{ ...type.card, fontFamily: fonts.regular, color: palette.ink }}
+                            style={{ fontFamily: fonts.regular, fontSize: 16, color: palette.ink, paddingVertical: 0 }}
                         />
                     </View>
                 ))}

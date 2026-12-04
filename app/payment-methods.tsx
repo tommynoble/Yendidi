@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, CreditCard, Smartphone, ShieldCheck, Receipt } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { useAppStore } from '@/lib/store';
 import { palette } from '@/constants/theme';
 import HostPayoutsScreen from '@/components/HostPayoutsScreen';
@@ -22,6 +23,7 @@ const getPaymentLabel = (method: string | null) => {
         case 'momo_voda': return 'Vodafone Cash';
         case 'momo_airtel': return 'AirtelTigo';
         case 'card': return 'Card';
+        case 'free': return 'Free reservation';
         default: return method || 'Unknown';
     }
 };
@@ -52,7 +54,7 @@ function EaterPayments() {
 
     const loadPayments = async () => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) return;
 
             const { data, error } = await supabase

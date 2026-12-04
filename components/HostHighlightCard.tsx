@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Image, TouchableOpacity } from 'react-native';
+import { View, Text, TouchableOpacity } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { BadgeCheck } from 'lucide-react-native';
 
 type HostHighlightCardProps = {

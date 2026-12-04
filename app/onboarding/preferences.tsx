@@ -132,7 +132,7 @@ export default function GuestPreferencesScreen() {
                     </TouchableOpacity>
                 ) : <View />}
                 <TouchableOpacity onPress={skip} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} accessibilityRole="button">
-                    <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.ink }}>Skip</Text>
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>Skip</Text>
                 </TouchableOpacity>
             </View>
 
@@ -177,6 +177,9 @@ export default function GuestPreferencesScreen() {
                     loading={finishing}
                     disabled={picked.length === 0}
                 />
+                <TouchableOpacity onPress={skip} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 16, right: 16 }} accessibilityRole="button" style={{ alignSelf: 'center', paddingVertical: 6 }}>
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent, textDecorationLine: 'underline' }}>Skip for now</Text>
+                </TouchableOpacity>
             </View>
         </SafeAreaView>
     );

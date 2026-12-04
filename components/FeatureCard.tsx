@@ -4,8 +4,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowRight } from 'lucide-react-native';
 import { palette, type, fonts } from '@/constants/theme';
 import ShimmerBox from '@/components/ShimmerBox';
+import { CONTENT_W } from '@/lib/layout';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const SCREEN_WIDTH = CONTENT_W;
 
 type FeatureCardProps = {
     /** small label on the top left, e.g. "EXCLUSIVE" */

@@ -5,21 +5,23 @@ import { ChevronLeft, Calendar, Clock, Trash2, Plus, UtensilsCrossed } from 'luc
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
-import { format, parseISO } from 'date-fns';
-import { DAYS, TIME_PRESETS, MIN_GAP_DAYS, MAX_SESSIONS, SESSION_SERVING_CAP, nextDateForWeekday, isTooCloseToExistingSessions } from '@/lib/schedule';
+import { getLocalUser } from '@/lib/currentUser';
+import { addDays, format, parseISO } from 'date-fns';
+import { MIN_GAP_DAYS, MAX_SESSIONS, SESSION_SERVING_CAP, isTooCloseToExistingSessions } from '@/lib/schedule';
+import SchedulePicker from '@/components/SchedulePicker';
 import { palette } from '@/constants/theme';
 
 export default function CookScheduleScreen() {
     const router = useRouter();
     const [showAdd, setShowAdd] = useState(false);
-    const [selectedDay, setSelectedDay] = useState<number | null>(null);
+    const [selectedDate, setSelectedDate] = useState<Date | null>(null);
     const [selectedTime, setSelectedTime] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
 
     const { data: sessions = [], isLoading, refetch } = useQuery({
         queryKey: ['cook-sessions-schedule'],
         queryFn: async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) return [];
             const { data, error } = await supabase
                 .from('cook_sessions')
@@ -39,11 +41,11 @@ export default function CookScheduleScreen() {
     const canAddMore = sessions.length < MAX_SESSIONS;
 
     const handleAddSession = async () => {
-        if (selectedDay === null || !selectedTime) {
+        if (!selectedDate || !selectedTime) {
             Alert.alert('Incomplete', 'Pick a day and time for your session.');
             return;
         }
-        const candidateDate = nextDateForWeekday(selectedDay);
+        const candidateDate = selectedDate;
         if (isTooCloseToExistingSessions(candidateDate, sessions)) {
             Alert.alert('Too Close', `Cooking sessions need at least ${MIN_GAP_DAYS} full days between them.`);
             return;
@@ -51,18 +53,18 @@ export default function CookScheduleScreen() {
 
         setSaving(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not logged in');
 
             const { error } = await supabase.from('cook_sessions').insert({
                 cook_id: user.id,
-                session_date: candidateDate.toISOString().split('T')[0],
+                session_date: format(candidateDate, 'yyyy-MM-dd'),
                 start_time: `${selectedTime}:00`,
             });
             if (error) throw error;
 
             setShowAdd(false);
-            setSelectedDay(null);
+            setSelectedDate(null);
             setSelectedTime(null);
             refetch();
         } catch (err: any) {
@@ -160,35 +162,18 @@ export default function CookScheduleScreen() {
 
                     {showAdd && (
                         <View className="bg-surface rounded-3xl p-5" style={{ shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.14, shadowRadius: 8, elevation: 3 }}>
-                            <Text className="text-[10px] font-bold text-text-sub mb-2 uppercase tracking-widest px-1">Day</Text>
-                            <View className="flex-row flex-wrap gap-2 mb-4">
-                                {DAYS.map((day) => (
-                                    <TouchableOpacity
-                                        key={day.value}
-                                        onPress={() => setSelectedDay(day.value)}
-                                        className={`px-4 py-2 rounded-xl border ${selectedDay === day.value ? 'bg-clay-primary border-clay-primary' : 'bg-gray-50 border-gray-100'}`}
-                                    >
-                                        <Text className={`text-xs font-bold ${selectedDay === day.value ? 'text-white' : 'text-text-sub'}`}>{day.label}</Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
-
-                            <Text className="text-[10px] font-bold text-text-sub mb-2 uppercase tracking-widest px-1">Time</Text>
-                            <View className="flex-row flex-wrap gap-2 mb-5">
-                                {TIME_PRESETS.map((time) => (
-                                    <TouchableOpacity
-                                        key={time.value}
-                                        onPress={() => setSelectedTime(time.value)}
-                                        className={`px-4 py-2 rounded-xl border ${selectedTime === time.value ? 'bg-clay-primary border-clay-primary' : 'bg-gray-50 border-gray-100'}`}
-                                    >
-                                        <Text className={`text-xs font-bold ${selectedTime === time.value ? 'text-white' : 'text-text-sub'}`}>{time.label}</Text>
-                                    </TouchableOpacity>
-                                ))}
-                            </View>
+                            <SchedulePicker
+                                date={selectedDate}
+                                time={selectedTime}
+                                onChangeDate={setSelectedDate}
+                                onChangeTime={setSelectedTime}
+                                maximumDate={addDays(new Date(), 13)}
+                                existingSessions={sessions}
+                            />
 
                             <View className="flex-row gap-3">
                                 <TouchableOpacity
-                                    onPress={() => { setShowAdd(false); setSelectedDay(null); setSelectedTime(null); }}
+                                    onPress={() => { setShowAdd(false); setSelectedDate(null); setSelectedTime(null); }}
                                     className="flex-1 py-3 rounded-xl border border-gray-100 items-center"
                                 >
                                     <Text className="text-text-sub font-bold font-sans-bold">Cancel</Text>

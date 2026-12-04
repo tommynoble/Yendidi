@@ -1,0 +1,11 @@
+{
+  "name": "compress-storage-images",
+  "private": true,
+  "type": "module",
+  "description": "One-time script: shrinks old oversized photos in Supabase Storage. Not part of the app.",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0",
+    "sharp": "^0.33.5",
+    "ws": "^8.22.2"
+  }
+}

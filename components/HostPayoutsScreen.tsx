@@ -5,8 +5,10 @@ import { useRouter } from 'expo-router';
 import { ArrowLeft, Wallet, Mail, Pencil, Check, Clock, X, Info, TrendingUp, CalendarDays, Calendar, Zap, PieChart, FileText } from 'lucide-react-native';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { palette, fonts } from '@/constants/theme';
 import { PLATFORM_FEE_PERCENT, MIN_PAYOUT } from '@/lib/earnings';
+import { FREE_RESERVATIONS } from '@/lib/launchMode';
 
 // The host's Earnings & Payouts page. Styled like Kitchen Settings; every figure comes from completed orders and payout requests.
 const fieldBorder = 'rgba(194, 83, 39, 0.14)';
@@ -51,11 +53,12 @@ export default function HostPayoutsScreen() {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) return;
 
             // discount_amount needs the server-priced-checkout database update; fall back to the old columns until it has been run.
-            const completedQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed');
+            // Free launch seats take no money, so they never count as earnings.
+            const completedQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed').or('payment_method.is.null,payment_method.neq.free');
             const [{ data: profile }, withDiscount, { data: payoutRows }] = await Promise.all([
                 supabase.from('profiles').select('payoneer_email, kitchen_name, full_name').eq('id', user.id).single(),
                 completedQuery('id, total, discount_amount, payout_id, created_at'),
@@ -92,7 +95,7 @@ export default function HostPayoutsScreen() {
         if (!payoneerInput.trim()) return;
         setSavingPayoneer(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not signed in');
             const { error } = await supabase.from('profiles').update({ payoneer_email: payoneerInput.trim() }).eq('id', user.id);
             if (error) throw error;
@@ -110,7 +113,7 @@ export default function HostPayoutsScreen() {
         const previous = schedule;
         setSchedule(next);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not signed in');
             const { error } = await supabase.from('profiles').update({ payout_schedule: next }).eq('id', user.id);
             if (error) throw error;
@@ -124,10 +127,10 @@ export default function HostPayoutsScreen() {
         if (availableBalance < MIN_PAYOUT) return;
         setRequestingPayout(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not signed in');
 
-            const unpaidQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed').is('payout_id', null);
+            const unpaidQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed').is('payout_id', null).or('payment_method.is.null,payment_method.neq.free');
             let unpaidRes: any = await unpaidQuery('id, total, discount_amount');
             if (unpaidRes.error) unpaidRes = await unpaidQuery('id, total');
             if (unpaidRes.error) throw unpaidRes.error;
@@ -235,6 +238,15 @@ export default function HostPayoutsScreen() {
                                         <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>{kitchenName || 'Your kitchen'}</Text>
                                     </View>
                                 </View>
+
+                                {FREE_RESERVATIONS && (
+                                    <View style={{ backgroundColor: '#FFF1EC', borderRadius: 16, padding: 14, marginBottom: 16, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.ink }}>Seats are free during our launch</Text>
+                                        <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: palette.muted, marginTop: 3 }}>
+                                            Guests reserve for free for now, so there are no earnings or payouts yet. This page will track them once paid seats begin.
+                                        </Text>
+                                    </View>
+                                )}
 
                                 {/* Available balance */}
                                 <View style={{ ...card, marginBottom: 22 }}>

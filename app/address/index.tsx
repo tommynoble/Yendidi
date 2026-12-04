@@ -6,6 +6,7 @@ import { ArrowLeft, MapPin } from 'lucide-react-native';
 import * as Location from 'expo-location';
 import LocationPicker from '@/components/LocationPicker';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { palette, type, fonts } from '@/constants/theme';
 
 export default function AddressScreen() {
@@ -20,7 +21,7 @@ export default function AddressScreen() {
     useEffect(() => {
         (async () => {
             try {
-                const { data: { user } } = await supabase.auth.getUser();
+                const user = await getLocalUser();
                 if (!user) return;
                 const { data, error } = await supabase
                     .from('profiles')
@@ -71,7 +72,7 @@ export default function AddressScreen() {
 
         try {
             setIsSaving(true);
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('No user logged in');
 
             const finalAddress = resolvedAddress

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { PUBLIC_QUESTION_IDS, PRIVATE_QUESTION_ID } from '@/constants/guestQuestions';
 
 const PREFS_KEY = 'yendidii_guest_preferences';
@@ -17,7 +18,7 @@ const pick = (prefs: GuestPreferences, ids: string[]) =>
 export async function savePreferences(prefs: GuestPreferences) {
     await AsyncStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
     try {
-        const { data: { user } } = await supabase.auth.getUser();
+        const user = await getLocalUser();
         if (!user) return;
         const { error: tasteError } = await supabase.from('profiles').update({ taste_profile: pick(prefs, PUBLIC_QUESTION_IDS) }).eq('id', user.id);
         if (tasteError) console.warn('Could not save taste profile:', tasteError.message);
@@ -35,7 +36,7 @@ export async function savePreferences(prefs: GuestPreferences) {
 // The signed-in guest's own answers: from Supabase when available, otherwise from this phone.
 export async function loadPreferences(): Promise<GuestPreferences> {
     try {
-        const { data: { user } } = await supabase.auth.getUser();
+        const user = await getLocalUser();
         if (user) {
             const [{ data: profile }, { data: diet }] = await Promise.all([
                 supabase.from('profiles').select('taste_profile').eq('id', user.id).maybeSingle(),

@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, Pressable, ActivityIndicator, Dimensions, Share, StyleSheet, Modal, FlatList, Animated } from 'react-native';
-const { width, height } = Dimensions.get('window');
+import { View, Text, ScrollView, TouchableOpacity, Pressable, ActivityIndicator, Dimensions, Share, StyleSheet, Modal, FlatList, Animated } from 'react-native';
+import { Image } from '@/components/AppImage';
+const { height } = Dimensions.get('window');
+const width = CONTENT_W;
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     ArrowLeft, Heart, Star, Plus, Minus, ChefHat, Flame,
-    ShoppingCart, MapPin, Utensils, Navigation, Share2, Upload, Pencil,
+    ShoppingCart, MapPin, Utensils, Navigation, Share2, Upload, Pencil, Flag,
     Sparkles, Shield, Check, Wifi, Music, Car, Droplet,
     Info, ChevronRight, CheckCircle2, Coffee, Users as UsersIcon, Leaf,
     Wheat, Soup, Apple, Fish, Cake, Sprout, X
@@ -34,19 +36,20 @@ const DEFAULT_TAG_STYLE = { bg: palette.surface, border: '#F2DFD7', text: palett
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { useAppStore } from '@/lib/store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getDishImage } from '@/constants/Images';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps';
-import CartToast from '@/components/CartToast';
 import SeatStack from '@/components/SeatStack';
 import ShimmerImage from '@/components/ShimmerImage';
 import { SESSION_SERVING_CAP } from '@/lib/schedule';
 import { formatPotCountdown } from '@/lib/countdown';
 import TimeLocationCards from '@/components/TimeLocationCards';
 import { palette, type, fonts } from '@/constants/theme';
+import { FREE_RESERVATIONS } from '@/lib/launchMode';
 import { tapSelect } from '@/lib/haptics';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
 import { REQUIRE_ID_TO_BOOK, canBook, idVerificationHref, setAfterIdGate } from '@/lib/idVerification';
@@ -54,8 +57,16 @@ import RibbonBadgeIcon from '@/components/RibbonBadgeIcon';
 import SectionHeader from '@/components/SectionHeader';
 import CourseList, { Course } from '@/components/CourseList';
 import TableGuests from '@/components/TableGuests';
+import { useListingGuests } from '@/lib/useListingGuests';
 import GatheringNotes from '@/components/GatheringNotes';
+import ReportSheet from '@/components/ReportSheet';
 import { format } from 'date-fns';
+import { CONTENT_W, IS_TABLET } from '@/lib/layout';
+
+// iPad: the page reads as a centred column this wide; the cream card and the booking bar still span the screen.
+const TABLET_COLUMN = 720;
+// Side padding that centres that column. On a phone it's the usual 20.
+const SIDE_PAD = IS_TABLET ? Math.max(20, (CONTENT_W - TABLET_COLUMN) / 2) : 20;
 
 const DINE_IN_1 = require('@/assets/images/dine_in_1.jpg');
 const DINE_IN_2 = require('@/assets/images/dine_in_2.jpg');
@@ -84,8 +95,10 @@ export default function ListingDetailScreen() {
     const { id } = useLocalSearchParams();
     const router = useRouter();
     const insets = useSafeAreaInsets();
+    const confirmedGuests = useListingGuests(Array.isArray(id) ? id[0] : (id as string | undefined));
     // The top bar fades in once the hero photo has scrolled away, so content never runs under the status bar and the floating buttons.
-    const HERO_HEIGHT = 400;
+    // Photo slider height. iPad's screen is much wider, so a taller slider keeps the photos from being cropped into a thin strip.
+    const HERO_HEIGHT = IS_TABLET ? 520 : 400;
     const TOP_BAR_HEIGHT = insets.top + 56;
     const scrollY = useRef(new Animated.Value(0)).current;
     const topBarOpacity = scrollY.interpolate({
@@ -93,15 +106,16 @@ export default function ListingDetailScreen() {
         outputRange: [0, 1],
         extrapolate: 'clamp',
     });
-    const { addToCart, isCookMode, getCartCount } = useAppStore();
+    const { addToCart, removeFromCart, isCookMode, getCartCount } = useAppStore();
+    const reserveLock = useRef(false);
     const [quantity, setQuantity] = useState(1);
     const [activeImageIndex, setActiveImageIndex] = useState(0);
     const [saved, setSaved] = useState(false);
     const [eaterLocation, setEaterLocation] = useState<{ lat: number; lng: number } | null>(null);
     const [selectedOption] = useState<'standard' | 'vip' | 'takeaway'>('standard');
     const [mapVisible, setMapVisible] = useState(false);
-    const [cartToast, setCartToast] = useState<{ visible: boolean; message: string }>({ visible: false, message: '' });
     const [photoTourVisible, setPhotoTourVisible] = useState(false);
+    const [reportOpen, setReportOpen] = useState(false);
     const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
     const [now, setNow] = useState(() => Date.now());
     const photoTourScrollRef = useRef<ScrollView>(null);
@@ -111,8 +125,6 @@ export default function ListingDetailScreen() {
     const FAVORITES_KEY = 'yendidii_favorites';
 
     // "Tap to confirm" on the date card. Deliberately not saved: leaving the page resets it, so guests confirm again on return.
-    const [confirmed, setConfirmed] = useState(false);
-    const toggleConfirmed = () => setConfirmed(c => !c);
 
     // Keep the pot countdown/seats card and the order-deadline gate live while
     // this screen stays open, instead of a snapshot frozen at first render.
@@ -164,7 +176,7 @@ export default function ListingDetailScreen() {
         queryFn: async () => {
             const { data, error } = await supabase
                 .from('listings')
-                .select('*, profiles(id, full_name, avatar_url, kitchen_image_url, rating, served_count, verified, location, location_description)')
+                .select('*, profiles(id, full_name, kitchen_name, avatar_url, kitchen_image_url, rating, served_count, verified, location, location_description)')
                 .eq('id', id as string)
                 .single();
             if (error) throw error;
@@ -228,8 +240,7 @@ export default function ListingDetailScreen() {
     const { data: currentUser } = useQuery({
         queryKey: ['current-user'],
         queryFn: async () => {
-            const { data: { user } } = await supabase.auth.getUser();
-            return user;
+            return getLocalUser();
         }
     });
 
@@ -318,6 +329,10 @@ export default function ListingDetailScreen() {
     const handleAddToCart = async () => {
         if (!listing) return;
         if (deadlinePassed) return;
+        // A double tap must not run twice (it used to add the seats twice and open two checkouts).
+        if (reserveLock.current) return;
+        reserveLock.current = true;
+        setTimeout(() => { reserveLock.current = false; }, 1500);
         // Soft gate: browsing is free, but the first booking needs a verified ID (or "Maybe later" for now).
         if (REQUIRE_ID_TO_BOOK && !(await canBook())) {
             // After "Maybe later": add the seats and go straight to the cart to pay.
@@ -325,21 +340,23 @@ export default function ListingDetailScreen() {
             router.push(idVerificationHref(`/listing/${listing.id}`));
             return;
         }
+        // Straight to checkout: no holding step. If they back out, the seats wait under "To pay" in Seats.
         addToCartNow();
+        router.push('/cart');
     };
 
     const addToCartNow = () => {
         if (!listing) return;
+        // Replace this listing's seats instead of adding on top, so reserving again never grows the count.
+        removeFromCart(listing.id);
         addToCart({
             id: listing.id, // Keep base listing.id to match backend validation constraints
             name: `${listing.title} (${optionName})`,
             image: listing.image || '',
             price: currentPrice,
             cookId: listing.cook_id,
-            cookName: listing.profiles?.full_name || 'Chef',
+            cookName: listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name || 'Host',
         }, quantity);
-
-        setCartToast({ visible: true, message: `${quantity}x ${listing.title} (${optionName}) added to your cart.` });
     };
 
     const handleShare = async () => {
@@ -395,7 +412,7 @@ export default function ListingDetailScreen() {
                     height: TOP_BAR_HEIGHT,
                     zIndex: 15,
                     opacity: topBarOpacity,
-                    backgroundColor: 'rgba(251, 245, 242, 0.95)',
+                    backgroundColor: palette.surface,
                     borderBottomWidth: 1,
                     borderBottomColor: 'rgba(194, 83, 39, 0.18)',
                     justifyContent: 'flex-end',
@@ -403,7 +420,7 @@ export default function ListingDetailScreen() {
                     paddingHorizontal: 20,
                 }}
             >
-                <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink, textAlign: 'center', marginHorizontal: 64 }}>
+                <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink, textAlign: 'left', marginLeft: 56, marginRight: 150 }}>
                     {listing.title || listing.name}
                 </Text>
             </Animated.View>
@@ -458,6 +475,28 @@ export default function ListingDetailScreen() {
                     >
                         <Share2 size={18} color="white" />
                     </TouchableOpacity>
+                    {!isOwner && (
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel="Report this event"
+                            style={{
+                                width: 40,
+                                height: 40,
+                                borderRadius: 20,
+                                backgroundColor: 'rgba(0,0,0,0.35)',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                shadowColor: palette.ink,
+                                shadowOffset: { width: 0, height: 3 },
+                                shadowOpacity: 0.18,
+                                shadowRadius: 6,
+                                elevation: 4
+                            }}
+                            onPress={() => setReportOpen(true)}
+                        >
+                            <Flag size={18} color="white" />
+                        </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                         style={{
                             width: 40,
@@ -488,7 +527,7 @@ export default function ListingDetailScreen() {
                 onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
             >
                 {/* Hero Image Slider — curved bottom layout */}
-                <View style={{ height: 400, width: '100%', position: 'relative' }}>
+                <View style={{ height: HERO_HEIGHT, width: '100%', position: 'relative' }}>
                     <ScrollView
                         ref={heroSliderRef}
                         horizontal
@@ -557,7 +596,7 @@ export default function ListingDetailScreen() {
                         borderTopLeftRadius: 36,
                         borderTopRightRadius: 36,
                         marginTop: -32,
-                        paddingHorizontal: 20,
+                        paddingHorizontal: SIDE_PAD,
                         paddingTop: 40,
                         shadowColor: palette.ink,
                         shadowOffset: { width: 0, height: -4 },
@@ -580,7 +619,7 @@ export default function ListingDetailScreen() {
 
                     {/* Avatar Stack — who's already in */}
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 10, marginBottom: 6 }}>
-                        <SeatStack id={listing.id} booked={Math.max(0, SESSION_SERVING_CAP - (listing.portions_available ?? SESSION_SERVING_CAP))} size={36} />
+                        <SeatStack id={listing.id} guests={confirmedGuests} booked={Math.max(0, SESSION_SERVING_CAP - (listing.portions_available ?? SESSION_SERVING_CAP))} size={36} />
                         <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.muted }}>
                             Already at the table
                         </Text>
@@ -629,7 +668,7 @@ export default function ListingDetailScreen() {
                             ) : (
                                 <View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: '#F2DFD7', alignItems: 'center', justifyContent: 'center' }}>
                                     <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 21, color: '#944421' }}>
-                                        {(cookApp?.kitchen_name || listing.profiles?.full_name || 'H').trim().charAt(0).toUpperCase()}
+                                        {(listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name || 'H').trim().charAt(0).toUpperCase()}
                                     </Text>
                                 </View>
                             )}
@@ -639,7 +678,7 @@ export default function ListingDetailScreen() {
                         </View>
                         <View style={{ flex: 1 }}>
                             <Text style={{ ...type.cardTitleSmall, color: palette.ink, textAlign: 'left' }} numberOfLines={1}>
-                                Hosted by {cookApp?.kitchen_name || listing.profiles?.full_name || 'the host'}
+                                Hosted by {listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name || 'the host'}
                             </Text>
                             <Text style={{ ...type.meta, color: palette.bodyText, textAlign: 'left' }}>
                                 Verified Host · {listing.profiles?.served_count > 0 ? `${listing.profiles.served_count}+ served` : 'New Host'}
@@ -652,9 +691,9 @@ export default function ListingDetailScreen() {
                         const where = (listing.location_text || cookApp?.location || listing.profiles?.location || '').split(',')[0].trim();
                         const courseCount = [listing.drinks, listing.starter, listing.main_dish, listing.sides_dessert].filter((v) => (v || '').trim()).length;
                         const highlights = [
-                            { icon: <MapPin size={16} color={palette.accent} />, title: where || 'Local gathering', sub: 'Hosted in their home' },
-                            { icon: <Utensils size={16} color={palette.accent} />, title: courseCount > 0 ? `${courseCount}-Course Menu` : 'Home-cooked', sub: courseCount > 0 ? 'Set by your host' : 'Made by your host' },
-                            { icon: <Shield size={16} color={palette.accent} />, title: 'Verified Host', sub: 'Approved by YenDidii' },
+                            { icon: <MapPin size={16} color={palette.accent} />, title: where || 'Local gathering', sub: 'In their home' },
+                            { icon: <Utensils size={16} color={palette.accent} />, title: courseCount > 0 ? `${courseCount}-Course Menu` : 'Home-cooked', sub: courseCount > 0 ? 'Set by host' : 'By your host' },
+                            { icon: <Shield size={16} color={palette.accent} />, title: 'Verified Host', sub: 'Checked by us' },
                         ];
                         return (
                             <View style={{ flexDirection: 'row', gap: 6, marginBottom: 16 }}>
@@ -679,13 +718,19 @@ export default function ListingDetailScreen() {
                         const hostLocation = listing.location_text || cookApp?.location || listing.profiles?.location || 'Ghana';
                         // Nearby landmark line; placeholder until hosts add one.
                         const landmark = (cookApp?.location_description || listing.profiles?.location_description || '').trim();
-                        const nearby = !canSeeLandmark && landmark ? 'Shared after booking' : landmark ? (/^near\b/i.test(landmark) ? landmark : `Near ${landmark}`) : 'Near Ecobank';
+                        // Hosts often type "Located behind the bus station"; drop that lead-in so it reads "Near the bus station".
+                        const SMALL_WORDS = new Set(['of', 'the', 'and', 'at', 'on', 'in', 'to', 'by', 'near', 'behind', 'opposite', 'beside', 'next', 'close', 'across', 'off', 'along']);
+                        const landmarkClean = landmark
+                            .replace(/^(located|situated)\s+/i, '')
+                            .replace(/(\p{L})-(\p{L})/gu, '$1 $2')
+                            .split(/\s+/)
+                            .map((w: string, i: number) => (i > 0 && SMALL_WORDS.has(w.toLowerCase()) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+                            .join(' ');
+                        const nearby = !canSeeLandmark && landmark ? 'Shared after booking' : landmark ? (/^(near|behind|opposite|next to|beside|close to|across|off|along|by)\b/i.test(landmarkClean) ? landmarkClean.charAt(0).toUpperCase() + landmarkClean.slice(1) : `Near ${landmarkClean}`) : 'Near Ecobank';
 
                         return (
                             <View style={{ gap: 28, marginBottom: 28 }}>
                                 <TimeLocationCards
-                                    confirmed={confirmed}
-                                    onConfirmPress={toggleConfirmed}
                                     dateTitle={scheduled ? format(start as Date, 'EEEE, MMM d') : 'Saturday, Nov 14'}
                                     timeLine={scheduled ? format(start as Date, 'h:mm a') : '6:00 PM'}
                                     locationTitle={hostLocation}
@@ -714,7 +759,24 @@ export default function ListingDetailScreen() {
                             }] : []),
                             ...(sides ? [{ title: sides, tag: 'Sides & Dessert' }] : []),
                         ];
-                        if (courses.length === 0) return null;
+                        // No courses entered yet: still show the menu section, so guests (and App Review) always find it,
+                        // with a plain note instead of an empty gap.
+                        if (courses.length === 0) {
+                            return (
+                                <>
+                                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+                                    <SectionHeader inset={false} title="On the Table" subtitle="The menu for this gathering" extraBottom={12} />
+                                    <View style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 16, marginBottom: 24 }}>
+                                        <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
+                                            The host hasn't shared the menu yet. You can ask them once you've booked.
+                                        </Text>
+                                    </View>
+                                </>
+                            );
+                        }
+                        // A short teaser for the heading: the main dish without its quantity or "with ..." details, kept to one line.
+                        const mainCore = mainDish.replace(/^\d+\s+/, '').split(/\s+(?:with|served|in|on)\s+|[,.;(]/i)[0].trim();
+                        const mainShort = mainCore.length > 42 ? `${mainCore.slice(0, 40).trim()}…` : mainCore;
                         return (
                             <>
                                 {/* Thin Divider */}
@@ -722,7 +784,7 @@ export default function ListingDetailScreen() {
                                 <SectionHeader
                                     inset={false}
                                     title="On the Table"
-                                    subtitle={mainDish ? (courses.length === 1 ? `Led by ${mainDish}` : `${courses.length} courses, led by ${mainDish}`) : `${courses.length} ${courses.length === 1 ? 'course' : 'courses'} from the host`}
+                                    subtitle={mainShort ? (courses.length === 1 ? mainShort : `${courses.length} courses · ${mainShort}`) : `${courses.length} ${courses.length === 1 ? 'course' : 'courses'} from the host`}
                                     badge={courses.length > 1 ? `${courses.length} Courses` : undefined}
                                     extraBottom={12}
                                 />
@@ -736,27 +798,41 @@ export default function ListingDetailScreen() {
                     {/* Thin Divider */}
                     <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 14 }} />
 
-                    {/* Sample UI content — real guests will come from bookings later */}
-                    <SectionHeader
-                        inset={false}
-                        title="Who's at the Table"
-                        subtitle="4 seats claimed • 4 spaces waiting"
-                        badge="Friendly crowd"
-                        extraBottom={12}
-                    />
-                    <View style={{ marginBottom: 24 }}>
-                        <TableGuests
-                            showHeader={false}
-                            seatsClaimed={4}
-                            spacesWaiting={4}
-                            guests={[
-                                { name: 'Kwesi O.', role: 'Architect' },
-                                { name: 'Abena M.', role: 'Designer' },
-                                { name: 'Nana K.', role: 'Musician' },
-                                { name: 'Sarah T.', role: 'Traveler' },
-                            ]}
-                        />
-                    </View>
+                    {/* Who's at the table: the guests whose booking the host has confirmed */}
+                    {(() => {
+                        const totalSeats = SESSION_SERVING_CAP;
+                        const spacesWaiting = Math.max(0, listing.portions_available ?? totalSeats);
+                        const seatsClaimed = Math.max(0, totalSeats - spacesWaiting);
+                        return (
+                            <>
+                                <SectionHeader
+                                    inset={false}
+                                    title="Who's at the Table"
+                                    subtitle={`${seatsClaimed} seat${seatsClaimed === 1 ? '' : 's'} claimed • ${spacesWaiting} space${spacesWaiting === 1 ? '' : 's'} waiting`}
+                                    extraBottom={12}
+                                />
+                                <View style={{ marginBottom: 24 }}>
+                                    {confirmedGuests.length > 0 ? (
+                                        <TableGuests
+                                            showHeader={false}
+                                            seatsClaimed={seatsClaimed}
+                                            spacesWaiting={spacesWaiting}
+                                            awaitingSeats={Math.max(0, seatsClaimed - confirmedGuests.reduce((n, g) => n + g.seats, 0))}
+                                            guests={confirmedGuests.slice(0, 5).map((g) => ({ name: g.name, avatarUrl: g.avatarUrl, role: `${g.seats} seat${g.seats === 1 ? '' : 's'}` }))}
+                                        />
+                                    ) : (
+                                        <View style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 16 }}>
+                                            <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
+                                                {seatsClaimed > 0
+                                                    ? 'Guests appear here once the host has confirmed their booking.'
+                                                    : 'No one has booked yet. Be the first to claim a seat.'}
+                                            </Text>
+                                        </View>
+                                    )}
+                                </View>
+                            </>
+                        );
+                    })()}
 
                     {/* Gathering notes: the atmosphere and dietary tags the host picked. Hidden when none. */}
                     {(() => {
@@ -812,7 +888,7 @@ export default function ListingDetailScreen() {
                                             <Image
                                                 source={getDishImage(listing.title, img)}
                                                 style={{ width: '100%', height: '100%' }}
-                                                resizeMode="cover"
+                                                contentFit="cover"
                                             />
                                         </View>
                                     ))}
@@ -835,7 +911,8 @@ export default function ListingDetailScreen() {
                     backgroundColor: palette.surface,
                     borderTopWidth: 1.5,
                     borderTopColor: '#F2DFD7',
-                    paddingHorizontal: 20,
+                    // iPad: the bar spans the screen but its buttons line up with the content column above
+                    paddingHorizontal: SIDE_PAD,
                     paddingTop: 16,
                     paddingBottom: insets.bottom + 12,
                     flexDirection: 'row',
@@ -936,26 +1013,28 @@ export default function ListingDetailScreen() {
                                 elevation: 5
                             }}
                             onPress={handleAddToCart}
-                            disabled={!listing.available || deadlinePassed}
+                            disabled={!listing.available || deadlinePassed || listing.portions_available === 0}
                             activeOpacity={0.9}
                         >
                             <Text style={{ ...type.card, fontFamily: fonts.extrabold, color: 'white' }}>
-                                {deadlinePassed ? 'Orders Closed' : 'Reserve seats'}
+                                {deadlinePassed ? 'Orders Closed' : listing.portions_available === 0 ? 'Fully booked' : 'Reserve seats'}
                             </Text>
                             <Text style={{ ...type.micro, color: 'rgba(255,255,255,0.85)', marginTop: 2 }}>
-                                Total GHS {(currentPrice * quantity).toFixed(2)}
+                                {FREE_RESERVATIONS ? 'Free during launch' : `Total GHS ${(currentPrice * quantity).toFixed(2)}`}
                             </Text>
                         </TouchableOpacity>
                     </>
                 )}
             </View>
 
-            <CartToast
-                visible={cartToast.visible}
-                message={cartToast.message}
-                bottomOffset={insets.bottom + 92}
-                onPress={() => router.push('/cart')}
-                onHide={() => setCartToast((prev) => ({ ...prev, visible: false }))}
+            <ReportSheet
+                visible={reportOpen}
+                onClose={() => setReportOpen(false)}
+                kind="listing"
+                targetId={String(id)}
+                ownerId={listing?.cook_id}
+                ownerName={listing?.profiles?.kitchen_name || listing?.profiles?.full_name}
+                onBlocked={() => router.back()}
             />
 
             {/* Photo tour */}
@@ -985,13 +1064,13 @@ export default function ListingDetailScreen() {
                         contentContainerStyle={{ paddingHorizontal: 16, gap: 14, paddingTop: 4, paddingBottom: 16 }}
                     >
                         <TouchableOpacity onPress={() => scrollToSection('dish')} activeOpacity={0.85} style={{ alignItems: 'center', width: 96 }}>
-                            <Image source={sliderImages[0]} style={{ width: 96, height: 124, borderRadius: 16 }} resizeMode="cover" />
+                            <Image source={sliderImages[0]} style={{ width: 96, height: 124, borderRadius: 16 }} contentFit="cover" />
                             <Text style={{ ...type.meta, lineHeight: 16, color: palette.ink, marginTop: 8, textAlign: 'center' }}>
                                 The Dish
                             </Text>
                         </TouchableOpacity>
                         <TouchableOpacity onPress={() => scrollToSection('dining')} activeOpacity={0.85} style={{ alignItems: 'center', width: 96 }}>
-                            <Image source={DINE_IN_PHOTOS[0].image} style={{ width: 96, height: 124, borderRadius: 16 }} resizeMode="cover" />
+                            <Image source={DINE_IN_PHOTOS[0].image} style={{ width: 96, height: 124, borderRadius: 16 }} contentFit="cover" />
                             <Text style={{ ...type.meta, lineHeight: 16, color: palette.ink, marginTop: 8, textAlign: 'center' }}>
                                 Dining{'\n'}Experience
                             </Text>
@@ -1009,7 +1088,7 @@ export default function ListingDetailScreen() {
                                     <Image
                                         source={img}
                                         style={{ width: '100%', height: 300, borderRadius: 24 }}
-                                        resizeMode="cover"
+                                        contentFit="cover"
                                     />
                                 </TouchableOpacity>
                             ))}
@@ -1028,7 +1107,7 @@ export default function ListingDetailScreen() {
                                         <Image
                                             source={photo.image}
                                             style={{ width: '100%', height: 300, borderRadius: 24 }}
-                                            resizeMode="cover"
+                                            contentFit="cover"
                                         />
                                     </TouchableOpacity>
                                 </View>
@@ -1057,7 +1136,7 @@ export default function ListingDetailScreen() {
                                         <Image
                                             source={item.image}
                                             style={{ width: width - 32, height: height * 0.7, borderRadius: 24 }}
-                                            resizeMode="contain"
+                                            contentFit="contain"
                                         />
                                     </View>
                                 )}

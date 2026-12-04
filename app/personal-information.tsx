@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Image, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, Alert, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, User, Phone, Mail, Calendar, BadgeCheck, ShieldCheck, Save } from 'lucide-react-native';
@@ -120,14 +121,6 @@ export default function PersonalInformationScreen() {
                 </View>
 
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 24, paddingBottom: 40 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                    {/* Heading: same eyebrow + title position as the host payout page */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={{ fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 1, color: palette.muted, textTransform: 'uppercase' }}>Profile credentials</Text>
-                            <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>Personal Information</Text>
-                        </View>
-                    </View>
-
                     {/* Profile card */}
                     <View style={{ borderRadius: 16, backgroundColor: palette.surface, borderWidth: 1, borderColor: fieldBorder, shadowColor: palette.ink, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.14, shadowRadius: 8, elevation: 3, marginBottom: 24 }}>
                         <View style={{ borderRadius: 16, overflow: 'hidden', padding: 20, flexDirection: 'row', alignItems: 'center', gap: 16 }}>

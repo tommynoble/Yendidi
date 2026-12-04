@@ -1,5 +1,8 @@
+import { tapSuccess } from '@/lib/haptics';
+import { SPECIALTIES } from '@/constants/specialties';
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, TextInput, ScrollView, Alert, ActivityIndicator, Image } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, ChevronRight, ChefHat, MapPin, Info, Sparkles, Users, UtensilsCrossed, Shield, Navigation, CheckCircle, Camera, Plus, X, Check } from 'lucide-react-native';
@@ -7,14 +10,9 @@ import { supabase } from '@/lib/supabase';
 import * as LocationAPI from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import { decode } from 'base64-arraybuffer';
+import { shrinkForUpload, PHOTO_MAX_EDGE } from '@/lib/imageUpload';
 
-const SPECIALTIES = [
-    'Rice Dishes 🍚',
-    'Soups & Stews 🍲',
-    'Swallows & Solids 🥣',
-    'Grills & Sides 🍢',
-    'Snacks & Drinks 🍹'
-];
+// The same food list guests pick from at sign-up (constants/specialties.ts), so what a host cooks matches what a guest craves.
 
 const FREQUENCIES = [
     { id: 'occasionally', label: 'Occasionally', desc: 'Once in a while' },
@@ -74,7 +72,8 @@ export default function ApplyToCookScreen() {
         });
         if (!result.canceled && result.assets[0]) {
             setKitchenImageUri(result.assets[0].uri);
-            setKitchenImageBase64(result.assets[0].base64 || null);
+            // shrink right away so the upload later is small
+            setKitchenImageBase64(await shrinkForUpload(result.assets[0], PHOTO_MAX_EDGE));
         }
     };
 
@@ -255,6 +254,7 @@ export default function ApplyToCookScreen() {
 
             if (profileError) throw profileError;
 
+            tapSuccess();
             Alert.alert(
                 "Application Submitted! 🥘",
                 "We've received your kitchen application. Our team will review it and get back to you soon.",
@@ -279,7 +279,7 @@ export default function ApplyToCookScreen() {
                 <View className="w-10" />
             </View>
 
-            <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 24, paddingBottom: 60 }}>
+            <ScrollView className="flex-1" showsVerticalScrollIndicator={false} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ padding: 24, paddingBottom: 60 }}>
                 {/* Step indicator */}
                 <View className="mb-6">
                     <View className="flex-row justify-between items-center mb-2">
@@ -429,7 +429,8 @@ export default function ApplyToCookScreen() {
                         <View className="bg-surface p-5 rounded-3xl border border-gray-100 mb-5 shadow-sm">
                             <Text className="text-xs font-bold text-text-main mb-3.5 uppercase tracking-widest font-sans-bold">Your Specialties</Text>
                             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 4 }}>
-                                {SPECIALTIES.map(specialty => {
+                                {SPECIALTIES.map(option => {
+                                    const specialty = option.id;
                                     const isSelected = selectedSpecialties.includes(specialty);
                                     return (
                                         <TouchableOpacity
@@ -437,7 +438,7 @@ export default function ApplyToCookScreen() {
                                             onPress={() => toggleSpecialty(specialty)}
                                             className={`px-4 py-2.5 rounded-full border-2 ${isSelected ? 'bg-orange-50 border-clay-primary' : 'bg-surface border-gray-200'} active:scale-95`}
                                         >
-                                            <Text className={`font-sans-bold text-xs ${isSelected ? 'text-clay-primary' : 'text-text-main'}`}>{specialty}</Text>
+                                            <Text className={`font-sans-bold text-xs ${isSelected ? 'text-clay-primary' : 'text-text-main'}`}>{option.label}</Text>
                                         </TouchableOpacity>
                                     );
                                 })}

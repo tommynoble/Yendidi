@@ -3,6 +3,7 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 
 Notifications.setNotificationHandler({
     handleNotification: async () => ({
@@ -40,7 +41,7 @@ export async function registerForPushNotificationsAsync() {
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
     if (!token) return null;
 
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getLocalUser();
     if (!user) return token;
 
     await supabase.from('push_tokens').upsert(

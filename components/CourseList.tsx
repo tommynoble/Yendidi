@@ -16,7 +16,8 @@ export type Course = {
 // Numbered course list ("The Hearth Feast").
 export default function CourseList({ courses }: { courses: Course[] }) {
     return (
-        <View style={{ gap: 8 }}>
+        // One card for the whole menu; a thin line, not a gap, separates the courses. The featured course stands out by its dark number and brown title.
+        <View style={{ backgroundColor: palette.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 }}>
             {courses.map((c, i) => (
                 <View
                     key={`${c.title}-${i}`}
@@ -24,12 +25,9 @@ export default function CourseList({ courses }: { courses: Course[] }) {
                         flexDirection: 'row',
                         alignItems: 'flex-start',
                         gap: 12,
-                        padding: 14,
-                        borderRadius: 16,
-                        backgroundColor: palette.surface,
-                        // the highlighted course keeps an accent outline so it still stands out
-                        borderWidth: 1,
-                        borderColor: c.highlight ? 'rgba(194, 83, 39,0.45)' : 'transparent',
+                        paddingVertical: 14,
+                        borderTopWidth: i === 0 ? 0 : 1,
+                        borderTopColor: 'rgba(194, 83, 39,0.15)',
                     }}
                 >
                     <View

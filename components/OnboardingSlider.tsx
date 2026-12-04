@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Image, Animated, Easing, PanResponder, LayoutAnimation, useWindowDimensions, ImageSourcePropType } from 'react-native';
+import { MAX_CONTENT_WIDTH } from '@/lib/layout';
+import { View, Animated, Easing, PanResponder, LayoutAnimation, useWindowDimensions, ImageSourcePropType } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
@@ -55,9 +57,9 @@ async function fetchLatestListingSlides(): Promise<Slide[]> {
 // Auto-advancing photo slider for the welcome page. Slides glide sideways and loop forever in the same direction; you can
 // also drag it with a finger (it follows the finger, then settles on the nearest slide). The timer restarts after every change.
 // `horizontalMargin` is the space left on each side of the slider.
-export default function OnboardingSlider({ height = 340, horizontalMargin = 20 }: { height?: number; horizontalMargin?: number }) {
+export default function OnboardingSlider({ height = 340, horizontalMargin = 20, availableWidth }: { height?: number; horizontalMargin?: number; /** the width the slider may use, when it does not span the screen (the iPad layout puts it beside the text) */ availableWidth?: number }) {
     const { width: screenWidth } = useWindowDimensions();
-    const width = screenWidth - horizontalMargin * 2 - BORDER * 2;
+    const width = Math.min(availableWidth ?? screenWidth, MAX_CONTENT_WIDTH) - horizontalMargin * 2 - BORDER * 2;
     const innerHeight = height - BORDER * 2;
 
     const { data: listingSlides = [] } = useQuery({
@@ -170,7 +172,7 @@ export default function OnboardingSlider({ height = 340, horizontalMargin = 20 }
                         transform: [{ translateX: pos.interpolate({ inputRange: [abs - 1, abs + 1], outputRange: [width, -width] }) }],
                     }}
                 >
-                    <Image source={slideAt(abs).image} style={{ width, height: innerHeight }} resizeMode="cover" />
+                    <Image source={slideAt(abs).image} style={{ width, height: innerHeight }} contentFit="cover" />
                     {/* soft shade at the bottom so the page dots stay visible on bright photos */}
                     <LinearGradient
                         colors={['transparent', 'rgba(35, 25, 21, 0.35)']}

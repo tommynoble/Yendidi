@@ -1,17 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, Alert, ActivityIndicator, TextInput } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Alert, ActivityIndicator, TextInput, Pressable } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { tapSelect } from '@/lib/haptics';
-import { ChevronLeft, ShoppingCart, CheckCircle, Home, Receipt, ShieldCheck, Minus, Plus, Trash2, Smartphone, CreditCard, Tag, X, Check, MessageSquare } from 'lucide-react-native';
+import { tapSelect, tapSuccess } from '@/lib/haptics';
+import { ChevronLeft, ShoppingCart, CheckCircle, Home, Receipt, ShieldCheck, Minus, Plus, Trash2, Smartphone, CreditCard, Tag, X, Check } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '@/lib/store';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { REQUIRE_ID_TO_BOOK, canBook, idVerificationHref, setAfterIdGate } from '@/lib/idVerification';
 import { usePaystack } from 'react-native-paystack-webview';
 import { getDishImage } from '@/constants/Images';
 import ProcessLoader from '@/components/ProcessLoader';
-import { palette } from '@/constants/theme';
+import MessagesIcon from '@/components/MessagesIcon';
+import { clipboardAvailable, pasteText } from '@/lib/clipboard';
+import { palette, fonts } from '@/constants/theme';
+import { FREE_RESERVATIONS } from '@/lib/launchMode';
 
 const DINE_IN_IMAGE = require('@/assets/images/dine_in_2.jpg');
 
@@ -24,11 +30,13 @@ const splitItemName = (name: string): { title: string; option: string | null } =
 
 type PaymentMethod = 'momo' | 'card';
 
+// Launch mode (free seats, no payment screen) is one shared switch in lib/launchMode.ts.
+
 const describeCheckoutError = (code?: string) => {
     switch (code) {
         case 'sold_out': return 'One of the items in your cart has just sold out or has fewer portions left than you asked for.';
         case 'item_not_found': return 'One of the items in your cart is no longer available.';
-        case 'empty_cart': return 'Your cart is empty.';
+        case 'empty_cart': return 'No seats yet.';
         case 'promo_not_found': return 'Invalid or expired code';
         case 'promo_expired': return 'This code has expired';
         case 'promo_exhausted': return 'This code has reached its usage limit';
@@ -67,15 +75,22 @@ const PAYMENT_OPTIONS = [
 
 
 
+// Fill for the places you type (promo code, note to the host), so they don't look like blank white boxes.
+const TYPING_FILL = '#FDF0EA';
+
 export default function CartScreen() {
     const router = useRouter();
     const { cartItems, updateQuantity, removeFromCart, clearCart, getCartTotal, getCartCount } = useAppStore();
+    const queryClient = useQueryClient();
     const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(null);
     const [loading, setLoading] = useState(false);
     const [userEmail, setUserEmail] = useState<string | null>(null);
     const [promoInput, setPromoInput] = useState('');
     const [appliedPromo, setAppliedPromo] = useState<{ code: string; percent: number } | null>(null);
     const [promoError, setPromoError] = useState('');
+    const promoInputRef = useRef<TextInput>(null);
+    const scrollRef = useRef<ScrollView>(null);
+    const noteInputRef = useRef<TextInput>(null);
     const [orderNotes, setOrderNotes] = useState('');
     const { popup } = usePaystack();
     const insets = useSafeAreaInsets();
@@ -120,7 +135,7 @@ export default function CartScreen() {
                 return;
             }
 
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (user) {
                 const { data: existingRedemption } = await supabase
                     .from('promo_redemptions')
@@ -141,6 +156,16 @@ export default function CartScreen() {
         }
     };
 
+    // Fill the box from the clipboard (codes are shown in capitals and without stray spaces)
+    const handlePastePromo = async () => {
+        const text = (await pasteText()).trim().toUpperCase().replace(/\s+/g, '');
+        if (text) {
+            setPromoInput(text);
+            setPromoError('');
+        }
+        promoInputRef.current?.focus();
+    };
+
     const handleRemovePromo = () => {
         setAppliedPromo(null);
         setPromoInput('');
@@ -150,7 +175,7 @@ export default function CartScreen() {
     // Get user info for Paystack
     useEffect(() => {
         const fetchUserInfo = async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (user) {
                 setUserEmail(user.email || `${user.id.slice(0, 8)}@yendidii.app`);
             }
@@ -158,8 +183,10 @@ export default function CartScreen() {
         fetchUserInfo();
     }, []);
 
+    const canSubmit = FREE_RESERVATIONS || !!paymentMethod;
+
     const handlePlaceOrder = async () => {
-        if (!paymentMethod) {
+        if (!FREE_RESERVATIONS && !paymentMethod) {
             Alert.alert('Payment Required', 'Please select a payment method to continue.');
             return;
         }
@@ -167,7 +194,7 @@ export default function CartScreen() {
             Alert.alert('Cart Empty', 'Add some meals to your cart first!');
             return;
         }
-        const { data: { user } } = await supabase.auth.getUser();
+        const user = await getLocalUser();
         if (!user) {
             router.push('/login');
             return;
@@ -205,16 +232,31 @@ export default function CartScreen() {
             return;
         }
 
-        const amountInPesewas = Math.round(quote.total * 100); // Convert GHS to pesewas
+        // The Paystack pop-up takes the amount in cedis (it converts to pesewas itself), so pass the price as it is. Passing pesewas here
+        // charged 100 times too much. The server compares the amount Paystack actually took with its own price in pesewas.
+        const amountInCedis = Math.round(quote.total * 100) / 100;
         const reference = `YD_${Date.now()}_${user.id.slice(0, 6)}`;
         const email = userEmail || `${user.id.slice(0, 8)}@yendidii.app`;
 
         // Creates the orders on the server once the payment is confirmed. Safe to repeat: the same reference only ever makes orders once.
         const placeOrders = async (paymentReference: string) => {
             const { data, error } = await supabase.functions.invoke('place-order', {
-                body: { items: cartPayload, promo_code: promoCode, reference: paymentReference, payment_method: paymentMethod, notes: orderNotes.trim() || null },
+                body: { items: cartPayload, promo_code: promoCode, reference: paymentReference, payment_method: FREE_RESERVATIONS ? 'free' : paymentMethod, notes: orderNotes.trim() || null },
             });
-            if (error || !data?.ok) throw new Error(data?.error || error?.message || 'Could not create your order');
+            if (error || !data?.ok) {
+                // supabase-js hides the reply of a failed call behind "non-2xx status code": read what the server actually said.
+                let reason = data?.error as string | undefined;
+                const response = (error as any)?.context;
+                if (!reason && response && typeof response.json === 'function') {
+                    try {
+                        const body = await response.json();
+                        reason = body?.error || body?.message;
+                    } catch {
+                        // keep the generic message
+                    }
+                }
+                throw new Error(reason || error?.message || 'Could not create your order');
+            }
             return data;
         };
 
@@ -223,12 +265,16 @@ export default function CartScreen() {
             try {
                 const placed = await placeOrders(paymentReference);
                 clearCart();
+                queryClient.invalidateQueries({ queryKey: ['orders-tab'] }); // the new booking shows on the Orders tab at once
                 handleRemovePromo();
                 setOrderNotes('');
+                tapSuccess();
                 Alert.alert(
-                    "Payment Successful! 🎉",
-                    `Your order has been sent to the cook${(placed.order_ids?.length || 1) > 1 ? 's' : ''}.\nPayment: ${selectedOption?.name}\nRef: ${paymentReference.slice(0, 15)}...`,
-                    [{ text: "Track Order", onPress: () => router.replace('/(tabs)/orders') }]
+                    FREE_RESERVATIONS ? "Seat reserved! 🎉" : "Payment Successful! 🎉",
+                    FREE_RESERVATIONS
+                        ? `Your seats have been sent to the host${(placed.order_ids?.length || 1) > 1 ? 's' : ''}. No payment was needed.`
+                        : `Your seats have been sent to the host${(placed.order_ids?.length || 1) > 1 ? 's' : ''}.\nPayment: ${selectedOption?.name}\nRef: ${paymentReference.slice(0, 15)}...`,
+                    [{ text: "View Seats", onPress: () => router.replace('/(tabs)/orders') }]
                 );
             } catch (err: any) {
                 // The money was taken but the order could not be created: keep the reference and let them retry safely.
@@ -245,9 +291,15 @@ export default function CartScreen() {
             }
         };
 
+        // Free reservations skip Paystack altogether.
+        if (FREE_RESERVATIONS) {
+            await finishOrder(reference);
+            return;
+        }
+
         popup.checkout({
             email,
-            amount: amountInPesewas,
+            amount: amountInCedis,
             reference,
             metadata: { payment_method: paymentMethod },
             onSuccess: async (response: any) => {
@@ -271,17 +323,17 @@ export default function CartScreen() {
                     <TouchableOpacity onPress={() => handleBack()} className="mr-4">
                         <ChevronLeft size={28} color="#2D241E" />
                     </TouchableOpacity>
-                    <Text className="text-xl font-bold text-text-main font-sans-bold">Your Cart</Text>
+                    <Text className="text-xl font-bold text-text-main font-sans-bold">Secure Your Seat</Text>
                 </View>
                 <View className="flex-1 items-center justify-center px-8">
                     <ShoppingCart size={64} color="#D4D4D4" />
-                    <Text className="text-xl font-bold text-text-main mt-6 mb-2 font-sans-bold">Your cart is empty</Text>
-                    <Text className="text-text-sub text-center font-sans mb-8">Explore meals from local hosts and add them to your cart!</Text>
+                    <Text className="text-xl font-bold text-text-main mt-6 mb-2 font-sans-bold">No seats yet</Text>
+                    <Text className="text-text-sub text-center font-sans mb-8">Find a gathering you like and reserve a seat at the table.</Text>
                     <TouchableOpacity
                         className="bg-clay-primary px-8 py-4 rounded-2xl active:scale-95"
                         onPress={() => router.replace('/(tabs)')}
                     >
-                        <Text className="text-white font-bold font-sans-bold">Browse Meals</Text>
+                        <Text className="text-white font-bold font-sans-bold">Browse Gatherings</Text>
                     </TouchableOpacity>
                 </View>
                 </View>
@@ -289,168 +341,224 @@ export default function CartScreen() {
         );
     }
 
+    const hostName = cartItems[0]?.cookName?.trim();
+    // The banner shows the gathering's own photo (the first one in the cart); the stock dine-in picture only fills in when there is none.
+    const firstItem = cartItems[0];
+    const bannerImage = firstItem?.image ? getDishImage(splitItemName(firstItem.name).title, firstItem.image) : DINE_IN_IMAGE;
+    const seatCount = getCartCount();
+    const CARD = { backgroundColor: palette.surface, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.22)', shadowColor: palette.ink, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.12, shadowRadius: 10, elevation: 3 } as const;
+    const sectionTitle = { fontFamily: fonts.bold, fontSize: 18, color: palette.ink, marginBottom: 12 } as const;
+
     return (
-        <SafeAreaView className="flex-1 bg-surface" edges={['top']}>
-            <View className="flex-1 bg-warm-cream">
+        <SafeAreaView style={{ flex: 1, backgroundColor: palette.surface }} edges={['top']}>
+            <View style={{ flex: 1, backgroundColor: palette.canvas }}>
             {/* Header */}
-            <View className="flex-row items-center justify-between px-4 py-4 bg-surface border-b border-gray-100">
-                <TouchableOpacity onPress={() => handleBack()} className="p-2" hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, backgroundColor: palette.surface, borderBottomWidth: 1, borderBottomColor: 'rgba(221,193,182,0.6)' }}>
+                <TouchableOpacity onPress={() => handleBack()} style={{ padding: 8 }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Back">
                     <ChevronLeft size={24} color={palette.accent} />
                 </TouchableOpacity>
-                <Text className="text-headline-md font-headline-md text-text-main font-sans-bold">Secure Your Feast</Text>
-                <View className="w-8" />
+                <View style={{ alignItems: 'center' }}>
+                    <Text style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>Secure Your Seat</Text>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted, marginTop: 1 }}>{seatCount} {seatCount === 1 ? 'seat' : 'seats'}{hostName ? ` · ${hostName}` : ''}</Text>
+                </View>
+                <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 240 }}>
+            <ScrollView
+                ref={scrollRef}
+                style={{ flex: 1 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="interactive"
+                automaticallyAdjustKeyboardInsets
+                contentContainerStyle={{ paddingBottom: 340 }}
+            >
 
-                {/* Order Summary */}
-                <View className="px-6 pt-6">
-                    <View className="bg-surface rounded-3xl p-5" style={{ shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.14, shadowRadius: 8, elevation: 3 }}>
-                        <View className="flex-row items-center justify-between mb-5">
-                            <View className="flex-row items-center gap-2">
-                                <Receipt size={18} color={palette.accent} />
-                                <Text className="text-title-lg font-bold text-clay-primary font-sans-bold">Order Summary</Text>
+                {/* Where you will eat: the thing to be sure about before paying */}
+                <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
+                    <View style={{ ...CARD, height: 240, overflow: 'hidden' }}>
+                        <Image source={bannerImage} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                        <LinearGradient
+                            colors={['rgba(61,37,30,0)', 'rgba(61,37,30,0.85)']}
+                            style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '55%', justifyContent: 'flex-end', paddingHorizontal: 16, paddingBottom: 14, paddingTop: 10 }}
+                        >
+                            <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999, marginBottom: 6 }}>
+                                <Home size={12} color="#FFFFFF" />
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 10, color: '#FFFFFF', letterSpacing: 0.8, textTransform: 'uppercase' }}>Dine-in</Text>
                             </View>
-                            <View className="w-6 h-6 rounded-full bg-clay-primary items-center justify-center">
-                                <Text className="text-white text-xs font-sans-bold">{getCartCount()}</Text>
-                            </View>
-                        </View>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 17, lineHeight: 22, color: '#FFFFFF' }}>You'll eat at the host's home</Text>
+                            <Text style={{ fontFamily: fonts.medium, fontSize: 11.5, lineHeight: 16, color: 'rgba(255,255,255,0.9)', marginTop: 2 }} numberOfLines={2}>
+                                A shared table, not a delivery. You'll get the address once you've booked.
+                            </Text>
+                        </LinearGradient>
+                    </View>
+                </View>
 
-                        <View>
-                            {cartItems.map((item, index) => {
-                                const { title, option } = splitItemName(item.name);
-                                return (
-                                    <View key={item.id} className={`flex-row gap-3 py-4 ${index > 0 ? 'border-t border-gray-100' : ''}`}>
-                                        <Image source={getDishImage(title, item.image)} className="w-14 h-14 rounded-xl" />
-                                        <View className="flex-1">
-                                            <View className="flex-row items-start justify-between">
-                                                <Text className="flex-1 pr-3 text-body-md text-text-main font-sans-semibold" numberOfLines={2}>
-                                                    {title}
-                                                </Text>
-                                                <Text className="text-body-md font-semibold text-text-main font-sans-semibold">
-                                                    ₵{(item.price * item.quantity).toFixed(2)}
-                                                </Text>
-                                            </View>
-                                            {option && (
-                                                <Text className="text-xs text-kente-green font-sans-semibold mt-1">{option}</Text>
-                                            )}
-                                            <View className="flex-row items-center justify-between mt-3">
-                                                <View className="flex-row items-center gap-3 bg-gray-50 px-2 py-1.5 rounded-full border border-gray-100">
-                                                    <TouchableOpacity
-                                                        className="w-7 h-7 rounded-full bg-surface items-center justify-center"
-                                                        onPress={() => { tapSelect(); updateQuantity(item.id, item.quantity - 1); }}
-                                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                                    >
-                                                        <Minus size={14} color="#2D241E" />
-                                                    </TouchableOpacity>
-                                                    <Text className="font-bold text-text-main w-5 text-center text-sm font-sans-bold">{item.quantity}</Text>
-                                                    <TouchableOpacity
-                                                        className="w-7 h-7 rounded-full bg-text-main items-center justify-center"
-                                                        onPress={() => { tapSelect(); updateQuantity(item.id, item.quantity + 1); }}
-                                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                                    >
-                                                        <Plus size={14} color="white" />
-                                                    </TouchableOpacity>
-                                                </View>
+                {/* Your seats */}
+                <View style={{ paddingHorizontal: 20, marginTop: 24 }}>
+                    <Text style={sectionTitle}>Your {seatCount === 1 ? 'seat' : 'seats'}</Text>
+                    <View style={{ ...CARD, padding: 16 }}>
+                        {cartItems.map((item, index) => {
+                            const { title, option } = splitItemName(item.name);
+                            return (
+                                <View key={item.id} style={{ flexDirection: 'row', gap: 14, paddingVertical: 12, borderTopWidth: index > 0 ? 1 : 0, borderTopColor: 'rgba(221,193,182,0.6)' }}>
+                                    <Image source={getDishImage(title, item.image)} style={{ width: 64, height: 64, borderRadius: 16 }} />
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 21, color: palette.ink }} numberOfLines={2}>{title}</Text>
+                                        <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: palette.muted, marginTop: 2 }}>
+                                            ₵{item.price.toFixed(2)} per seat{option ? ` · ${option}` : ''}
+                                        </Text>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.canvas, borderRadius: 9999, padding: 4 }}>
                                                 <TouchableOpacity
-                                                    onPress={() => removeFromCart(item.id)}
-                                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                                    style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(194,83,39,0.3)' }}
+                                                    onPress={() => { tapSelect(); updateQuantity(item.id, item.quantity - 1); }}
+                                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                                    accessibilityLabel="Fewer seats"
                                                 >
-                                                    <Trash2 size={16} color="#DC2626" />
+                                                    <Minus size={15} color={palette.ink} />
+                                                </TouchableOpacity>
+                                                <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.ink, minWidth: 26, textAlign: 'center' }}>{item.quantity}</Text>
+                                                <TouchableOpacity
+                                                    style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
+                                                    onPress={() => { tapSelect(); updateQuantity(item.id, item.quantity + 1); }}
+                                                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                                                    accessibilityLabel="More seats"
+                                                >
+                                                    <Plus size={15} color="#FFFFFF" />
+                                                </TouchableOpacity>
+                                            </View>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>₵{(item.price * item.quantity).toFixed(2)}</Text>
+                                                <TouchableOpacity onPress={() => removeFromCart(item.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Remove">
+                                                    <Trash2 size={18} color="#C62828" />
                                                 </TouchableOpacity>
                                             </View>
                                         </View>
                                     </View>
-                                );
-                            })}
-                        </View>
-
-                        <View className="h-[1px] bg-gray-100 my-4" />
-
-                        {/* Promo Code */}
-                        {appliedPromo ? (
-                            <View className="flex-row items-center justify-between bg-green-50 border border-green-200 rounded-2xl px-4 py-3 mb-4">
-                                <View className="flex-row items-center gap-2">
-                                    <Check size={16} color="#007A33" />
-                                    <Text className="text-kente-green font-bold font-sans-bold text-sm">{appliedPromo.code} applied — {appliedPromo.percent}% off</Text>
                                 </View>
-                                <TouchableOpacity onPress={handleRemovePromo} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                            );
+                        })}
+                    </View>
+                </View>
+
+                {/* Promo code and totals */}
+                <View style={{ paddingHorizontal: 20, marginTop: 16 }}>
+                    <View style={{ ...CARD, padding: 16 }}>
+                        {appliedPromo ? (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F0FFF8', borderWidth: 1, borderColor: '#B2DFCC', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                                    <Check size={16} color="#007A33" />
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#007A33', flexShrink: 1 }}>{appliedPromo.code} applied · {appliedPromo.percent}% off</Text>
+                                </View>
+                                <TouchableOpacity onPress={handleRemovePromo} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Remove promo code">
                                     <X size={16} color="#007A33" />
                                 </TouchableOpacity>
                             </View>
                         ) : (
-                            <View className="mb-4">
-                                <View className="flex-row gap-2">
-                                    <View className="flex-1 flex-row items-center gap-2 bg-gray-50 rounded-xl px-3 border border-gray-100">
-                                        <Tag size={14} color="#8A7269" />
+                            <View style={{ marginBottom: 14 }}>
+                                <View style={{ flexDirection: 'row', gap: 8 }}>
+                                    <Pressable
+                                        onPress={() => promoInputRef.current?.focus()}
+                                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: TYPING_FILL, borderRadius: 14, paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(194,83,39,0.35)' }}
+                                    >
+                                        <Tag size={16} color={palette.accent} />
                                         <TextInput
+                                            ref={promoInputRef}
                                             placeholder="Promo code"
-                                            placeholderTextColor="#9CA3AF"
+                                            placeholderTextColor="#7A5C53"
                                             autoCapitalize="characters"
-                                            className="flex-1 py-3 text-text-main font-sans text-sm"
+                                            autoCorrect={false}
+                                            autoComplete="off"
+                                            spellCheck={false}
+                                            returnKeyType="done"
+                                            blurOnSubmit
+                                            onSubmitEditing={handleApplyPromo}
+                                            onFocus={() => setTimeout(() => scrollRef.current?.scrollTo({ y: 220, animated: true }), 250)}
+                                            style={{ flex: 1, paddingVertical: 13, fontFamily: fonts.medium, fontSize: 14, color: palette.ink }}
                                             value={promoInput}
-                                            onChangeText={(t) => { setPromoInput(t); setPromoError(''); }}
+                                            onChangeText={(t) => { setPromoInput(t.toUpperCase().replace(/\s+/g, '')); setPromoError(''); }}
                                         />
-                                    </View>
+                                        {!promoInput && clipboardAvailable() ? (
+                                            <TouchableOpacity onPress={handlePastePromo} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Paste promo code">
+                                                <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.accent }}>Paste</Text>
+                                            </TouchableOpacity>
+                                        ) : null}
+                                    </Pressable>
                                     <TouchableOpacity
                                         onPress={handleApplyPromo}
                                         disabled={!promoInput.trim() || checkingPromo}
-                                        className={`px-5 rounded-xl items-center justify-center ${promoInput.trim() ? 'bg-clay-primary' : 'bg-gray-200'}`}
+                                        style={{ paddingHorizontal: 20, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: promoInput.trim() ? palette.accent : '#E3CFC7' }}
                                     >
                                         {checkingPromo
                                             ? <ActivityIndicator size="small" color="white" />
-                                            : <Text className="text-white font-bold font-sans-bold text-sm">Apply</Text>}
+                                            : <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: promoInput.trim() ? '#FFFFFF' : palette.muted }}>Apply</Text>}
                                     </TouchableOpacity>
                                 </View>
-                                {promoError ? (
-                                    <Text className="text-red-500 text-xs font-sans mt-1.5">{promoError}</Text>
-                                ) : null}
+                                {promoError ? <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: '#C62828', marginTop: 6 }}>{promoError}</Text> : null}
                             </View>
                         )}
 
-                        {appliedPromo ? (
-                            <View className="gap-1.5 mb-1">
-                                <View className="flex-row justify-between items-center">
-                                    <Text className="text-sm text-text-sub font-sans">Subtotal</Text>
-                                    <Text className="text-sm text-text-main font-sans">₵{subtotal.toFixed(2)}</Text>
-                                </View>
-                                <View className="flex-row justify-between items-center">
-                                    <Text className="text-sm text-kente-green font-sans">Discount (-{appliedPromo.percent}%)</Text>
-                                    <Text className="text-sm text-kente-green font-sans">-₵{discount.toFixed(2)}</Text>
-                                </View>
+                        <View style={{ gap: 8 }}>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: palette.muted }}>Subtotal</Text>
+                                <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: palette.ink }}>₵{subtotal.toFixed(2)}</Text>
                             </View>
-                        ) : null}
-
-                        <View className="flex-row justify-between items-center">
-                            <Text className="text-label-lg font-label-lg text-text-sub uppercase tracking-wider font-sans-bold">Total Amount</Text>
-                            <Text className="text-headline-md font-headline-md text-clay-primary font-sans-bold">₵{total.toFixed(2)}</Text>
+                            {appliedPromo ? (
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                                    <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: '#007A33' }}>Discount (-{appliedPromo.percent}%)</Text>
+                                    <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: '#007A33' }}>-₵{discount.toFixed(2)}</Text>
+                                </View>
+                            ) : null}
+                        </View>
+                        <View style={{ height: 1, backgroundColor: 'rgba(221,193,182,0.6)', marginVertical: 12 }} />
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Total</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 24, color: palette.accent }}>₵{total.toFixed(2)}</Text>
                         </View>
                     </View>
                 </View>
 
-                {/* Delivery Method */}
-                <View className="px-6 mt-6">
-                    <Text className="text-title-lg font-title-lg text-text-main mb-4 font-sans-bold">How will you get your food?</Text>
-                    <View className="flex-row items-center gap-3 bg-clay-primary/5 border-2 border-clay-primary rounded-2xl py-3 px-4 mb-4">
-                        <Home size={20} color={palette.accent} />
-                        <Text className="text-sm font-sans-bold text-clay-primary">Dine-in — you'll eat at the host's home</Text>
-                    </View>
-
-                    <View className="flex-row items-center gap-2 bg-surface rounded-2xl px-4 border border-gray-100">
-                        <MessageSquare size={14} color="#8A7269" />
+                {/* Note for the host */}
+                <View style={{ paddingHorizontal: 20, marginTop: 24 }}>
+                    <Text style={sectionTitle}>Note for the host</Text>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: palette.muted, marginTop: -6, marginBottom: 10 }}>
+                        Allergies, dietary needs or anything the host should know before you arrive.
+                    </Text>
+                    <Pressable
+                        onPress={() => noteInputRef.current?.focus()}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: TYPING_FILL, borderRadius: 18, paddingHorizontal: 16, borderWidth: 1, borderColor: 'rgba(194,83,39,0.35)' }}
+                    >
+                        <MessagesIcon size={20} />
                         <TextInput
-                            placeholder="Add a note for the host (optional)"
-                            placeholderTextColor="#9CA3AF"
-                            className="flex-1 py-3 text-text-main font-sans text-sm"
+                            ref={noteInputRef}
+                            onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 250)}
+                            placeholder="Type your note here (optional)"
+                            placeholderTextColor="#7A5C53"
+                            style={{ flex: 1, paddingVertical: 14, fontFamily: fonts.medium, fontSize: 14, color: palette.ink }}
                             value={orderNotes}
                             onChangeText={setOrderNotes}
                         />
-                    </View>
+                    </Pressable>
                 </View>
 
+                {/* Free reservations: no payment to choose */}
+                {FREE_RESERVATIONS && (
+                    <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
+                        <View style={{ backgroundColor: '#FFF8F4', borderRadius: 22, borderWidth: 1.5, borderColor: 'rgba(194,83,39,0.3)', padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                            <ShieldCheck size={20} color="#007A33" />
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Free during our launch</Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: palette.muted, marginTop: 2 }}>No payment is taken. Reserve your seat and the host will be notified.</Text>
+                            </View>
+                        </View>
+                    </View>
+                )}
+
                 {/* Payment Method */}
-                <View className="px-6 mt-6">
-                    <Text className="text-title-lg font-title-lg text-text-main mb-4 font-sans-bold">Payment Method</Text>
+                {!FREE_RESERVATIONS && (
+                <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
+                    <Text style={sectionTitle}>How would you like to pay?</Text>
                     {PAYMENT_OPTIONS.map((option) => {
                         const selected = paymentMethod === option.id;
                         const note = option.id === 'momo'
@@ -459,98 +567,79 @@ export default function CartScreen() {
                         return (
                             <View
                                 key={option.id}
-                                className={`bg-surface rounded-3xl mb-3 border-2 ${selected ? 'border-clay-primary' : 'border-gray-100'}`}
+                                style={{ backgroundColor: selected ? '#FFF8F4' : '#FFFDFC', borderRadius: 22, marginBottom: 12, borderWidth: selected ? 2 : 1.5, borderColor: selected ? palette.accent : 'rgba(194,83,39,0.3)', overflow: 'hidden' }}
                             >
                                 <TouchableOpacity
-                                    className="p-4 flex-row items-center gap-4"
-                                    onPress={() => setPaymentMethod(selected ? null : option.id)}
+                                    style={{ padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }}
+                                    onPress={() => { tapSelect(); setPaymentMethod(selected ? null : option.id); }}
                                     activeOpacity={0.85}
+                                    accessibilityRole="radio"
+                                    accessibilityState={{ selected }}
                                 >
-                                    <View className={`w-12 h-12 ${option.bgColor} rounded-full items-center justify-center`}>
-                                        <option.Icon size={20} color={option.color} />
+                                    <View style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(194,83,39,0.18)', alignItems: 'center', justifyContent: 'center' }}>
+                                        <option.Icon size={21} color={option.color} />
                                     </View>
-                                    <View className="flex-1">
-                                        <Text className="font-bold text-text-main text-base font-sans-bold">{option.name}</Text>
-                                        <Text className="text-sm text-text-sub font-sans">{option.subtitle}</Text>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>{option.name}</Text>
+                                        <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: palette.muted, marginTop: 1 }}>{option.subtitle}</Text>
                                     </View>
+                                    {/* The radio: a dark ring when empty, solid terracotta with a tick when chosen */}
                                     <View
-                                        className="w-6 h-6 rounded-full items-center justify-center"
-                                        style={{ borderWidth: 2, borderColor: selected ? palette.accent : '#D4D4D4' }}
+                                        style={{ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 2.5, borderColor: selected ? palette.accent : palette.muted, backgroundColor: selected ? palette.accent : '#FFFFFF' }}
                                     >
-                                        {selected && <View className="w-3 h-3 rounded-full" style={{ backgroundColor: palette.accent }} />}
+                                        {selected && <Check size={16} color="#FFFFFF" strokeWidth={3.5} />}
                                     </View>
                                 </TouchableOpacity>
 
                                 {selected && (
-                                    <View className="px-4 pb-4 pt-3 border-t border-gray-100 flex-row items-center gap-2">
-                                        <ShieldCheck size={14} color="#56423B" />
-                                        <Text className="text-xs text-text-sub font-sans flex-1">{note}</Text>
+                                    <View style={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: 2, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                        <ShieldCheck size={15} color="#007A33" />
+                                        <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: palette.bodyText, flex: 1 }}>{note}</Text>
                                     </View>
                                 )}
                             </View>
                         );
                     })}
                 </View>
-
-                {/* Dine with the Cook */}
-                <View className="px-6 mt-2">
-                    <View style={{ height: 140, borderRadius: 24, overflow: 'hidden', position: 'relative' }}>
-                        <Image source={DINE_IN_IMAGE} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-                        <LinearGradient
-                            colors={['transparent', 'rgba(0,0,0,0.8)']}
-                            style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '75%', justifyContent: 'flex-end', padding: 16 }}
-                        >
-                            <View className="flex-row items-center gap-2 mb-1">
-                                <Home size={16} color="#fff" />
-                                <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: '#fff', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                                    Dine with the Host
-                                </Text>
-                            </View>
-                            <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 17, color: '#fff' }}>
-                                Savor the moment.
-                            </Text>
-                            <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, color: 'rgba(255,255,255,0.85)', marginTop: 2 }}>
-                                You'll eat at the host's home — a true Ghanaian experience.
-                            </Text>
-                        </LinearGradient>
-                    </View>
-                </View>
+                )}
             </ScrollView>
 
-            {/* Bottom Bar - Place Order */}
+            {/* Bottom bar: the amount and the pay button */}
             <View
-                className="absolute bottom-0 left-0 right-0 bg-surface border-t border-gray-100 px-6 pt-4"
-                style={{ paddingBottom: insets.bottom + 16 }}
+                style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: palette.surface, borderTopWidth: 1, borderTopColor: 'rgba(221,193,182,0.6)', paddingHorizontal: 20, paddingTop: 14, paddingBottom: insets.bottom + 14, shadowColor: palette.ink, shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.08, shadowRadius: 12, elevation: 12 }}
             >
-                <View className="flex-row justify-between items-center mb-3">
-                    <Text className="text-text-sub font-sans">Final Total</Text>
-                    <Text className="text-lg font-bold text-clay-primary font-sans-bold">₵{total.toFixed(2)}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                    <Home size={15} color={palette.accent} />
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.ink, flex: 1 }} numberOfLines={1}>
+                        {seatCount} {seatCount === 1 ? 'seat' : 'seats'} · dine-in at the host's home
+                    </Text>
+                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 18, color: palette.accent }}>{FREE_RESERVATIONS ? 'Free' : `₵${total.toFixed(2)}`}</Text>
                 </View>
                 <TouchableOpacity
-                    className={`w-full h-14 rounded-full flex-row items-center justify-center gap-2 ${loading || !paymentMethod ? 'bg-gray-300' : 'bg-clay-primary'} active:scale-95`}
+                    style={{ height: 56, borderRadius: 9999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: loading || !canSubmit ? '#D9C3B9' : palette.accent, ...(!loading && canSubmit ? { shadowColor: palette.accent, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 5 } : {}) }}
                     onPress={handlePlaceOrder}
-                    disabled={loading || !paymentMethod}
-                    style={!loading && paymentMethod ? { shadowColor: '#D65A31', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 } : {}}
+                    disabled={loading || !canSubmit}
+                    activeOpacity={0.9}
                 >
                     {loading ? (
                         <ActivityIndicator color="white" />
                     ) : (
                         <>
-                            <Text className="font-bold text-white text-base font-sans-bold">Complete Order</Text>
-                            <CheckCircle size={18} color="white" />
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: '#FFFFFF' }}>{FREE_RESERVATIONS ? 'Reserve seat' : paymentMethod ? `Pay ₵${total.toFixed(2)}` : 'Choose how to pay'}</Text>
+                            {canSubmit ? <CheckCircle size={18} color="white" /> : null}
                         </>
                     )}
                 </TouchableOpacity>
-                <View className="flex-row items-center justify-center gap-1.5 mt-3">
-                    <ShieldCheck size={12} color="#56423B" />
-                    <Text className="text-xs text-text-sub font-sans">Secure checkout, encrypted end-to-end</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 10 }}>
+                    <ShieldCheck size={13} color={palette.muted} />
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted }}>{FREE_RESERVATIONS ? 'No payment needed' : 'Secure checkout, encrypted end-to-end'}</Text>
                 </View>
             </View>
             </View>
 
-            <ProcessLoader 
-                visible={loading} 
-                message="Processing Payment..."
+            <ProcessLoader
+                visible={loading}
+                message={FREE_RESERVATIONS ? 'Reserving your seat...' : 'Processing Payment...'}
             />
         </SafeAreaView>
     );

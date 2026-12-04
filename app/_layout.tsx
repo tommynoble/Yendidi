@@ -1,3 +1,5 @@
+// Must stay first: on iPad it enlarges all app text before any screen renders. Does nothing on phones.
+import '@/lib/tabletText';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PaystackProvider } from 'react-native-paystack-webview';
@@ -19,11 +21,21 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { supabase } from '@/lib/supabase';
 import * as Notifications from 'expo-notifications';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
+import { hasPrimedPermissions } from '@/lib/permissionsOnboarding';
 import { clearUserData, claimDeviceForUser } from '@/lib/session';
 import PageTransitionLoader from '@/components/PageTransitionLoader';
+import HostOrderAlerts from '@/components/HostOrderAlerts';
 import IntroOverlay from '@/components/IntroOverlay';
 import { palette } from '@/constants/theme';
+import { MAX_CONTENT_WIDTH } from '@/lib/layout';
+import { AppState, View } from 'react-native';
 import './global.css';
+import { Image as AppImage, hasExpoImage } from '@/components/AppImage';
+import { cssInterop } from 'nativewind';
+
+// Several photos are sized with className (w-full h-full, rounded-xl ...); this lets NativeWind style expo-image like the old Image.
+// Only when expo-image is really in this build (an older build uses React Native's Image, which NativeWind already handles).
+if (hasExpoImage) cssInterop(AppImage as any, { className: 'style' });
 
 // Crash and error reporting. Only starts when a DSN is set (and never in development), so it is off until you add
 // EXPO_PUBLIC_SENTRY_DSN. Errors only: no performance tracing, and no personal data (email, phone, IP) is attached.
@@ -95,10 +107,25 @@ export default function RootLayout() {
         claimDeviceForUser(session.user.id, queryClient);
       }
       if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session) {
-        registerForPushNotificationsAsync().catch((e) => console.warn('Push registration error:', e));
+        // A new install gets its Location and Notifications pop-ups one after the other from the first-run screen
+        // (app/onboarding/permissions). Registering here too would put the notification pop-up on top of the location one.
+        hasPrimedPermissions()
+          .then((primed) => (primed ? registerForPushNotificationsAsync() : null))
+          .catch((e) => console.warn('Push registration error:', e));
       }
     });
     return () => subscription.unsubscribe();
+  }, []);
+
+  // Coming back to the app, refresh the numbers on the bell and Messages icons straight away instead of waiting for the next timer tick.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        queryClient.invalidateQueries({ queryKey: ['unread-chats'] });
+        queryClient.invalidateQueries({ queryKey: ['notifications-orders'] });
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   // Tapping a "new message" notification opens that conversation.
@@ -140,6 +167,9 @@ export default function RootLayout() {
       <PaystackProvider publicKey={paystackKey} currency="GHS" defaultChannels={['card', 'mobile_money']}>
         <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
           <StatusBar style="dark" />
+          {/* On an iPad the whole app sits in a centred column (phones are narrower than the limit, so nothing changes there). */}
+          <View style={{ flex: 1, backgroundColor: palette.canvas }}>
+          <View style={{ flex: 1, width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center' }}>
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 6 } }}>
             {/* the intro screen: edge to edge (no 6px side padding); its own orange covers the first moments, so this is the page colour */}
             <Stack.Screen name="index" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
@@ -148,6 +178,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ animation: 'none', contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="notifications" options={{ presentation: 'card', contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="messages/index" options={{ presentation: 'card', contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
+            <Stack.Screen name="watchlist" options={{ presentation: 'card', contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="messages/[id]" options={{ presentation: 'card', contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="order/[id]" options={{ presentation: 'card' }} />
             <Stack.Screen name="cook/[id]" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
@@ -163,6 +194,9 @@ export default function RootLayout() {
             <Stack.Screen name="privacy-security" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="cart" options={{ presentation: 'card', contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
           </Stack>
+          </View>
+          </View>
+          <HostOrderAlerts />
           <PageTransitionLoader visible={showTransitionLoader} />
           {/* the intro video sits on top of the whole app until its first screen has opened and painted */}
           <IntroOverlay />

@@ -1,9 +1,11 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, Image, TouchableOpacity, ScrollView, ActivityIndicator, Alert, RefreshControl, TextInput, Modal, Switch, Animated, Linking, AppState, LayoutAnimation } from 'react-native';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Alert, RefreshControl, TextInput, Modal, Switch, Animated, Easing, Linking, AppState, LayoutAnimation, Pressable, useWindowDimensions } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronDown, ChevronUp, Settings, LogOut, ChevronRight, User, Phone, ShieldCheck, ChefHat, RefreshCw, MapPin, Clock, Utensils, Calendar, Navigation, X, Check, Camera, Menu, Search, Star, Gem, Crown, CreditCard, Bell, Soup, Fish, Flame, Wallet } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, ChevronUp, Settings, LogOut, ChevronRight, User, Phone, ShieldCheck, ChefHat, RefreshCw, MapPin, Clock, Utensils, Calendar, Navigation, X, Check, Camera, Pencil, Menu, Search, Star, Gem, Crown, CreditCard, Bell, Soup, Fish, Flame, Wallet, ArrowRightLeft } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
 import TasteProfileCard from '@/components/TasteProfileCard';
 import { loadPreferences, GuestPreferences } from '@/lib/preferencesOnboarding';
@@ -11,17 +13,20 @@ import { PRIVATE_QUESTION_ID, GUEST_QUESTIONS } from '@/constants/guestQuestions
 import { Sparkles } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import ProcessLoader from '@/components/ProcessLoader';
-import ChefHatBadge from '@/components/ChefHatBadge';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import { decode } from 'base64-arraybuffer';
 import { getDishImage } from '@/constants/Images';
-import Svg, { Path, Circle } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
 import { palette } from '@/constants/theme';
+import { tapMedium } from '@/lib/haptics';
+import Reveal from '@/components/Reveal';
+import { copyText, shareText } from '@/lib/clipboard';
+import { shrinkForUpload, AVATAR_MAX_EDGE } from '@/lib/imageUpload';
+import { getCachedProfileScreen, loadProfileScreen, patchCachedProfile, clearProfileScreenCache } from '@/lib/profileScreenData';
 
 const FAVORITES_KEY = 'yendidii_favorites';
 
@@ -30,8 +35,8 @@ const FAVORITES_KEY = 'yendidii_favorites';
 const LOYALTY_TIERS = [
     { key: 'root', label: 'Root', min: 0 },
     { key: 'sankofa', label: 'Sankofa', min: 500 },
-    { key: 'nyame', label: 'Nyame', min: 1500 },
-    { key: 'ohene', label: 'Ohene', min: 3000 },
+    { key: 'bonwire', label: 'Bonwire', min: 1500 },
+    { key: 'obrempong', label: 'Obrempong', min: 3000 },
 ];
 
 const getTierInfo = (points: number) => {
@@ -54,8 +59,13 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     const router = useRouter();
     const { isCookMode, toggleCookMode } = useAppStore();
     const insets = useSafeAreaInsets();
+    // A solid strip sits behind the status bar so the page doesn't scroll under the clock and battery; a faint line fades in under it once scrolled.
+    const profileScrollY = React.useRef(new Animated.Value(0)).current;
+    const statusBarLineOpacity = profileScrollY.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' });
 
-    const [loading, setLoading] = useState(true);
+    // Opened before? Show the last loaded data at once and refresh it behind the scenes.
+    const cachedProfile = getCachedProfileScreen();
+    const [loading, setLoading] = useState(!cachedProfile);
     // Collapsible sections: the activity counts and the rewards card. Both start collapsed to keep the page short.
     const [showStats, setShowStats] = useState(false);
     const [showRewards, setShowRewards] = useState(false);
@@ -74,9 +84,17 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             setStats((prev) => ({ ...prev, saved: count }));
         }).catch(() => {});
     }, []));
-    const [profile, setProfile] = useState<any>(null);
-    const [stats, setStats] = useState({ orders: 0, reviews: 0, saved: 0 });
-    const [pendingApp, setPendingApp] = useState<any>(null);
+    const [profile, setProfile] = useState<any>(cachedProfile?.profile ?? null);
+    const [stats, setStats] = useState(cachedProfile?.stats ?? { orders: 0, reviews: 0, saved: 0 });
+    const [pendingApp, setPendingApp] = useState<any>(cachedProfile?.pendingApp ?? null);
+    // The page appears a section at a time (stage 0 is the profile card; each later stage reveals the next sections) instead of one big draw.
+    const [stage, setStage] = useState(cachedProfile ? 1 : 0);
+    const hasProfile = !!profile;
+    useEffect(() => {
+        if (loading || !hasProfile) return;
+        const timers = [1, 2, 3, 4].map((s, i) => setTimeout(() => setStage((cur) => Math.max(cur, s)), i * 110));
+        return () => timers.forEach(clearTimeout);
+    }, [loading, hasProfile]);
     const [refreshing, setRefreshing] = useState(false);
     const [locationEdit, setLocationEdit] = useState(false);
     const [locationDraft, setLocationDraft] = useState('');
@@ -84,6 +102,28 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     const [locationFetching, setLocationFetching] = useState(false);
     const [locationSaving, setLocationSaving] = useState(false);
     const [avatarUploading, setAvatarUploading] = useState(false);
+    const [avatarViewerOpen, setAvatarViewerOpen] = useState(false);
+    // The gradient ring around the photo spins while the photo loads (a tap, before the big view opens) and while a new photo uploads.
+    const ringSpin = useRef(new Animated.Value(0)).current;
+    const [ringBusy, setRingBusy] = useState(false);
+    useEffect(() => {
+        if (!(ringBusy || avatarUploading || loading)) { ringSpin.setValue(0); return; }
+        const loop = Animated.loop(Animated.timing(ringSpin, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: true }));
+        loop.start();
+        return () => loop.stop();
+    }, [ringBusy, avatarUploading, loading, ringSpin]);
+    // Opening the Profile tab: the ring makes one slow, soft turn and settles, instead of a busy spin.
+    const ringSettle = useRef(new Animated.Value(0)).current;
+    useFocusEffect(React.useCallback(() => {
+        ringSettle.setValue(0);
+        Animated.timing(ringSettle, { toValue: 1, duration: 1300, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    }, [ringSettle]));
+    const openAvatar = () => {
+        if (!profile.avatar_url) { pickAvatar(); return; }
+        setRingBusy(true);
+        setTimeout(() => { setRingBusy(false); setAvatarViewerOpen(true); }, 1000);
+    };
+    const { width: screenWidth } = useWindowDimensions();
 
     const [notificationsEnabled, setNotificationsEnabled] = useState(false);
     const [isFlipped, setIsFlipped] = useState(false);
@@ -170,6 +210,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     });
 
     const handleToggleWithLoader = () => {
+        tapMedium();
         setSwitchingMode(true);
         setTimeout(() => {
             toggleCookMode();
@@ -191,14 +232,15 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
         setIsFlipped(!isFlipped);
     };
 
-    const copyCode = () => {
-        try {
-            if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                navigator.clipboard.writeText('SANKOFA20');
-            }
-        } catch (_) {}
+    const copyCode = async () => {
+        // Only say "copied" when it really is on the clipboard. A build without the clipboard module opens the share sheet instead (it has a Copy button).
+        const ok = await copyText('SANKOFA20');
+        if (!ok) {
+            await shareText('SANKOFA20');
+            return;
+        }
         setCopied(true);
-        Alert.alert('Promo Code Copied!', 'Use SANKOFA20 at checkout for 20% off.');
+        Alert.alert('Promo Code Copied!', 'Paste SANKOFA20 in the promo code box at checkout for 20% off.');
         setTimeout(() => setCopied(false), 2000);
     };
 
@@ -220,7 +262,15 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
         outputRange: [0, 1],
     });
 
-    const pickAvatar = async () => {
+    // iOS can't show the photo picker on top of the viewer, so the viewer steps aside while picking and comes straight back after.
+    const changeAvatarFromViewer = () => {
+        setAvatarViewerOpen(false);
+        setTimeout(() => {
+            pickAvatar(() => setTimeout(() => setAvatarViewerOpen(true), 400));
+        }, 350);
+    };
+
+    const pickAvatar = async (afterPicker?: () => void) => {
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
             allowsEditing: true,
@@ -229,17 +279,21 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             base64: true,
         });
 
-        if (result.canceled || !result.assets[0].base64) return;
+        afterPicker?.();
+        if (result.canceled || !result.assets[0]) return;
 
         setAvatarUploading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not logged in');
+            // an avatar is shown at most ~100 px wide, so 512 px is plenty
+            const avatarB64 = await shrinkForUpload(result.assets[0], AVATAR_MAX_EDGE, 0.75);
+            if (!avatarB64) throw new Error('Could not read that photo');
 
             const filePath = `${user.id}/avatar_${Date.now()}.jpg`;
             const { error: uploadError } = await supabase.storage
                 .from('avatars')
-                .upload(filePath, decode(result.assets[0].base64), {
+                .upload(filePath, decode(avatarB64), {
                     contentType: 'image/jpeg',
                     upsert: true,
                 });
@@ -258,6 +312,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             if (updateError) throw updateError;
 
             setProfile((p: any) => ({ ...p, avatar_url: publicUrl }));
+            patchCachedProfile({ avatar_url: publicUrl });
             Alert.alert('Done! 📸', 'Profile picture updated.');
         } catch (err: any) {
             Alert.alert('Upload Failed', err.message);
@@ -314,48 +369,14 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
 
     async function getProfile() {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
+            const data = await loadProfileScreen();
+            if (!data) {
                 setLoading(false);
                 return;
             }
-
-            // These four are all independent of each other — fire them together
-            // instead of awaiting one at a time, which was the main reason this
-            // screen felt slow to load (4-5 sequential round-trips back to back).
-            const [profileResult, ordersResult, reviewsResult, savedRaw] = await Promise.all([
-                supabase.from('profiles').select('*').eq('id', user.id).single(),
-                supabase.from('orders').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
-                supabase.from('reviews').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
-                AsyncStorage.getItem(FAVORITES_KEY),
-            ]);
-
-            if (profileResult.error) throw profileResult.error;
-            const data = profileResult.data;
-            setProfile(data);
-
-            const savedIds: string[] = savedRaw ? JSON.parse(savedRaw) : [];
-            setStats({
-                orders: ordersResult.error ? 0 : (ordersResult.count || 0),
-                reviews: reviewsResult.error ? 0 : (reviewsResult.count || 0),
-                saved: savedIds.length,
-            });
-
-            // This one genuinely depends on the profile result above, so it has
-            // to stay sequential — but it's now the only extra round-trip.
-            if (data.cook_application_status === 'pending') {
-                const { data: appData, error: appError } = await supabase
-                    .from('cook_applications')
-                    .select('*')
-                    .eq('user_id', user.id)
-                    .eq('status', 'pending')
-                    .single();
-
-                if (!appError) {
-                    setPendingApp(appData);
-                }
-            }
-
+            setProfile(data.profile);
+            setStats(data.stats);
+            setPendingApp(data.pendingApp);
         } catch (error: any) {
             console.error('Error fetching profile:', error.message);
         } finally {
@@ -365,6 +386,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
 
     async function handleSignOut() {
         const { error } = await supabase.auth.signOut();
+        clearProfileScreenCache();
         if (error) Alert.alert('Error', error.message);
         router.replace('/onboarding/community');
     }
@@ -406,7 +428,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     const saveLocation = async () => {
         setLocationSaving(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) return;
             const { error } = await supabase.from('profiles').update({
                 location: locationDraft,
@@ -414,6 +436,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             }).eq('id', user.id);
             if (error) throw error;
             setProfile((p: any) => ({ ...p, location: locationDraft }));
+            patchCachedProfile({ location: locationDraft });
             setLocationEdit(false);
         } catch (e: any) {
             Alert.alert('Error saving location', e.message);
@@ -428,7 +451,17 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                 <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
                     {/* Welcome Row Skeleton */}
                     <View style={{ paddingTop: 16 }} className="px-6 pb-4 flex-row items-center gap-4">
-                        <Animated.View style={{ opacity: skeletonOpacity }} className="w-20 h-20 bg-brand-skeleton rounded-full border-2 border-white shadow-sm" />
+                        <View style={{ width: 80, height: 80 }}>
+                            <Animated.View style={{ opacity: skeletonOpacity }} className="w-20 h-20 bg-brand-skeleton rounded-full border-2 border-white shadow-sm" />
+                            <Animated.View
+                                pointerEvents="none"
+                                style={{
+                                    position: 'absolute', top: -5, left: -5, width: 90, height: 90, borderRadius: 45, borderWidth: 3.5,
+                                    borderColor: 'transparent', borderTopColor: palette.accent, borderRightColor: 'rgba(194, 83, 39, 0.35)',
+                                    transform: [{ rotate: ringSpin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }],
+                                }}
+                            />
+                        </View>
                         <View className="flex-1">
                             <Animated.View style={{ opacity: skeletonOpacity }} className="h-6 w-40 bg-brand-skeleton rounded-md mb-2" />
                             <Animated.View style={{ opacity: skeletonOpacity }} className="h-4 w-32 bg-brand-skeleton rounded-md" />
@@ -575,11 +608,64 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
         address: { tile: '#FFF7ED', tint: '#EA580C', sub: profile.location || 'Where you are' },
         payment: { tile: '#ECFDF5', tint: '#047857', sub: isCookMode ? 'Your earnings and payouts' : 'Cards and mobile money' },
         notifications: { tile: '#FFF7F2', tint: '#B85226', sub: notificationsEnabled ? 'Push alerts are on' : 'Push alerts are off' },
-        privacy: { tile: '#F4F4F5', tint: '#52372A', sub: 'Security and data controls' },
+        privacy: { tile: '#F4F4F5', tint: '#52372A', sub: 'Account security, data & deletion' },
     };
+
+    // Only approved hosts can switch between hosting and eating.
+    const canSwitchMode = profile.role === 'COOK' && profile.cook_application_status === 'approved';
 
     return (
         <SafeAreaView className="flex-1 bg-brand-canvas" edges={['bottom']}>
+            {/* Big photo viewer: opens when the profile photo is tapped; tap the dark area to close */}
+            <Modal visible={avatarViewerOpen} transparent animationType="fade" onRequestClose={() => setAvatarViewerOpen(false)}>
+                <Pressable
+                    onPress={() => setAvatarViewerOpen(false)}
+                    accessibilityLabel="Close photo"
+                    style={{ flex: 1, backgroundColor: 'rgba(18, 16, 15, 0.94)', alignItems: 'center', justifyContent: 'center', paddingBottom: 90 }}
+                >
+                    {!!profile?.avatar_url && (
+                        <View style={{ width: screenWidth * 0.66, height: screenWidth * 0.66 }}>
+                            <Image
+                                source={{ uri: profile.avatar_url }}
+                                style={{ width: '100%', height: '100%', borderRadius: screenWidth * 0.33 }}
+                                contentFit="cover"
+                            />
+                            {avatarUploading && (
+                                <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: screenWidth * 0.33, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' }}>
+                                    <ActivityIndicator size="large" color="#FFFFFF" />
+                                </View>
+                            )}
+                            {/* Small edit button on the edge of the photo, like the reference */}
+                            <TouchableOpacity
+                                onPress={changeAvatarFromViewer}
+                                activeOpacity={0.85}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change profile photo"
+                                style={{ position: 'absolute', right: screenWidth * 0.02, bottom: screenWidth * 0.02, width: 44, height: 44, borderRadius: 22, backgroundColor: '#0B0F14', alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <Pencil size={18} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        </View>
+                    )}
+
+                    {/* Round actions along the bottom */}
+                    <View style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 28, flexDirection: 'row', justifyContent: 'center', gap: 36 }}>
+                        <TouchableOpacity onPress={changeAvatarFromViewer} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Change photo" style={{ alignItems: 'center', gap: 8 }}>
+                            <View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: '#0B0F14', alignItems: 'center', justifyContent: 'center' }}>
+                                <Camera size={24} color="#FFFFFF" />
+                            </View>
+                            <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 14, color: '#FFFFFF' }}>Change photo</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => setAvatarViewerOpen(false)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Close" style={{ alignItems: 'center', gap: 8 }}>
+                            <View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: '#0B0F14', alignItems: 'center', justifyContent: 'center' }}>
+                                <X size={24} color="#FFFFFF" />
+                            </View>
+                            <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 14, color: '#FFFFFF' }}>Close</Text>
+                        </TouchableOpacity>
+                    </View>
+                </Pressable>
+            </Modal>
+
             {/* Location Edit Modal */}
             <Modal visible={locationEdit} transparent animationType="slide" onRequestClose={() => setLocationEdit(false)}>
                 <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
@@ -632,11 +718,16 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             </Modal>
 
             <View className="flex-1 bg-brand-canvas">
-                <ScrollView 
-                    className="flex-1" 
+                {/* Behind the status bar: the page colour, solid, so scrolling content never shows through */}
+                <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: palette.canvas, zIndex: 20 }} />
+                <Animated.View pointerEvents="none" style={{ position: 'absolute', top: insets.top, left: 0, right: 0, height: 1, backgroundColor: 'rgba(194, 83, 39, 0.18)', zIndex: 20, opacity: statusBarLineOpacity }} />
+                <Animated.ScrollView
+                    className="flex-1"
                     showsVerticalScrollIndicator={false}
+                    scrollEventThrottle={16}
+                    onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: profileScrollY } } }], { useNativeDriver: true })}
                     // the tab bar floats over the page, so leave room under the footer; the avatar-opened screen has no tab bar
-                    contentContainerStyle={{ paddingBottom: showBack ? 0 : 56 }}
+                    contentContainerStyle={{ paddingBottom: canSwitchMode ? (showBack ? 90 : 112) : (showBack ? 0 : 56) }}
                     refreshControl={
                         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={palette.accent} colors={[palette.accent]} />
                     }
@@ -658,14 +749,31 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                     <View style={{ marginHorizontal: 20, marginTop: showBack ? 16 : insets.top + 16, marginBottom: 16, borderRadius: 24, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#F2DFD5', shadowColor: '#B85226', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.08, shadowRadius: 12, elevation: 3 }}>
                         <View style={{ borderRadius: 24, overflow: 'hidden', padding: 17, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
                             <View pointerEvents="none" style={{ position: 'absolute', top: -34, right: -30, width: 112, height: 112, borderRadius: 56, backgroundColor: '#FFEDE5', opacity: 0.7 }} />
-                            <TouchableOpacity onPress={pickAvatar} activeOpacity={0.8} accessibilityLabel="Change profile photo">
-                                <LinearGradient
-                                    colors={['#B85226', '#EE9272', '#FCD34D']}
-                                    start={{ x: 0, y: 1 }}
-                                    end={{ x: 1, y: 0 }}
-                                    style={{ width: 72, height: 72, borderRadius: 36, padding: 3 }}
-                                >
-                                    <View style={{ flex: 1, borderRadius: 33, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FFEDE5', overflow: 'hidden' }}>
+                            <View>
+                            {/* Tap the photo to see it big (like other apps); the camera badge is the way to change it */}
+                            <TouchableOpacity onPress={openAvatar} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={profile.avatar_url ? 'View profile photo' : 'Add profile photo'}>
+                                <View style={{ width: 64, height: 64 }}>
+                                    {/* The ring is its own layer so it can spin without turning the photo */}
+                                    <Animated.View style={{ position: 'absolute', top: 0, left: 0, width: 64, height: 64, transform: [{ rotate: ringSpin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }, { rotate: ringSettle.interpolate({ inputRange: [0, 1], outputRange: ['-200deg', '0deg'] }) }] }}>
+                                        <LinearGradient
+                                            colors={['#B85226', '#EE9272', '#FCD34D']}
+                                            start={{ x: 0, y: 1 }}
+                                            end={{ x: 1, y: 0 }}
+                                            style={{ width: 64, height: 64, borderRadius: 32 }}
+                                        />
+                                    </Animated.View>
+                                    {/* While loading: a bright arc travels around the ring, so the loading is easy to see */}
+                                    {(ringBusy || avatarUploading) && (
+                                        <Animated.View
+                                            pointerEvents="none"
+                                            style={{
+                                                position: 'absolute', top: -5, left: -5, width: 74, height: 74, borderRadius: 37, borderWidth: 3.5,
+                                                borderColor: 'transparent', borderTopColor: palette.accent, borderRightColor: 'rgba(194, 83, 39, 0.35)',
+                                                transform: [{ rotate: ringSpin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }],
+                                            }}
+                                        />
+                                    )}
+                                    <View style={{ position: 'absolute', top: 3, left: 3, right: 3, bottom: 3, borderRadius: 29, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#FFEDE5', overflow: 'hidden' }}>
                                         {avatarUploading ? (
                                             <View className="w-full h-full items-center justify-center">
                                                 <ActivityIndicator size="small" color={palette.accent} />
@@ -674,20 +782,28 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                             <Image source={{ uri: profile.avatar_url }} className="w-full h-full" />
                                         ) : (
                                             <View className="w-full h-full items-center justify-center">
-                                                <User size={30} color={palette.accent} />
+                                                <User size={26} color={palette.accent} />
                                             </View>
                                         )}
                                     </View>
-                                </LinearGradient>
-                                <View style={{ position: 'absolute', bottom: -2, right: -2, width: 24, height: 24, borderRadius: 12, backgroundColor: '#B85226', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
-                                    <Camera size={11} color="white" />
                                 </View>
                             </TouchableOpacity>
+                            <TouchableOpacity
+                                onPress={() => pickAvatar()}
+                                activeOpacity={0.8}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change profile photo"
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                style={{ position: 'absolute', bottom: -2, right: -2, width: 24, height: 24, borderRadius: 12, backgroundColor: '#B85226', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}
+                            >
+                                <Camera size={11} color="white" />
+                            </TouchableOpacity>
+                            </View>
 
                             <View className="flex-1">
                                 <View style={{ alignSelf: 'flex-start', backgroundColor: '#FFEDE5', borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3, marginBottom: 6 }}>
                                     <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 10, letterSpacing: 0.8, color: '#943D1A', textTransform: 'uppercase' }}>
-                                        {profile.role === 'COOK' && profile.cook_application_status === 'approved' ? 'Kitchen host' : 'Guest'}
+                                        {profile.role === 'COOK' && profile.cook_application_status === 'approved' && isCookMode ? 'Kitchen host' : 'Guest member'}
                                     </Text>
                                 </View>
                                 <Text numberOfLines={2} style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 19, lineHeight: 24, color: palette.ink }}>
@@ -699,7 +815,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                     onPress={() => { setLocationDraft(profile.location || ''); setLocationCoords(null); setLocationEdit(true); }}
                                 >
                                     <MapPin size={14} color="#D4693A" />
-                                    <Text className="text-meta text-brand-muted font-sans flex-1" numberOfLines={1}>
+                                    <Text className="text-meta font-sans flex-1" numberOfLines={1} style={{ color: palette.bodyText }}>
                                         {profile.location || 'Greater Accra, Ghana'}
                                     </Text>
                                 </TouchableOpacity>
@@ -707,7 +823,8 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                         </View>
                     </View>
 
-                    {/* COOK STATUS / SWITCH MODE BUTTON */}
+                    <Reveal show={stage >= 1}>
+                    {/* COOK STATUS (the Host / Eating switch is the floating pill at the bottom) */}
                     {profile.role === 'COOK' && profile.cook_application_status === 'approved' ? (
                         <View className="px-6 mb-6">
                             {/* Celebration Banner (shows for 24 hours after approval) */}
@@ -730,41 +847,11 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         </View>
                                     </View>
                                     <Text className="text-green-700 text-body font-sans leading-5">
-                                        Your kitchen has been verified. You can now host meal sessions to your community! Switch to Host Mode below to get started.
+                                        Your kitchen has been verified. You can now host meal sessions to your community! Tap Switch to hosting at the bottom to get started.
                                     </Text>
                                 </View>
                             )}
 
-                            {/* Switch Mode Card with Switch Component */}
-                            <TouchableOpacity
-                                activeOpacity={0.92}
-                                onPress={handleToggleWithLoader}
-                                accessibilityRole="switch"
-                                accessibilityLabel="Host Mode"
-                                accessibilityState={{ checked: isCookMode }}
-                                style={{ borderRadius: 20, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#F2DFD5', paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', shadowColor: '#B85226', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3 }}
-                            >
-                                <View className="flex-row items-center flex-1" style={{ gap: 14 }}>
-                                    <ChefHatBadge size={48} />
-                                    <View className="flex-1">
-                                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 18, color: palette.ink }}>Host Mode</Text>
-                                        <View className="flex-row items-center" style={{ gap: 6, marginTop: 2 }}>
-                                            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: isCookMode ? '#10B981' : '#B89D8F' }} />
-                                            <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: '#947261' }}>
-                                                {isCookMode ? 'Now accepting new orders' : 'Switch on to accept new orders'}
-                                            </Text>
-                                        </View>
-                                    </View>
-                                </View>
-                                <Switch
-                                    value={isCookMode}
-                                    onValueChange={handleToggleWithLoader}
-                                    trackColor={{ false: '#E3CFC7', true: '#B85226' }}
-                                    thumbColor="#FFFFFF"
-                                    ios_backgroundColor="#E3CFC7"
-                                    pointerEvents="none"
-                                />
-                            </TouchableOpacity>
                         </View>
                     ) : profile.cook_application_status === 'pending' ? (
                         <View className="mx-6 mb-6 bg-brand-surface border border-[#F2DFD7] rounded-3xl p-5 shadow-sm">
@@ -889,7 +976,9 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                             <ChevronRight size={20} color={palette.accent} />
                         </TouchableOpacity>
                     )}
+                    </Reveal>
 
+                    <Reveal show={stage >= 2}>
                     {/* Rewards & Discounts Section */}
                     {!isCookMode && (() => {
                         const tierInfo = getTierInfo(profile.loyalty_points || 0);
@@ -904,7 +993,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                 </TouchableOpacity>
                                 <TouchableOpacity onPress={() => Alert.alert(
                                     'Benefits',
-                                    `Earn 1 point per ₵1 spent. Root (0+), Sankofa (500+), Nyame (1,500+), Ohene (3,000+). Flip your card for a reward code.`
+                                    `Earn 1 point per ₵1 spent. Root (0+), Sankofa (500+), Bonwire (1,500+), Obrempong (3,000+). Flip your card for a reward code.`
                                 )}>
                                     <Text className="text-body font-semibold text-clay-primary font-sans-semibold">
                                         View Benefits
@@ -988,9 +1077,9 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                                         <View className="w-3.5 h-3.5 rounded-full bg-green-400 items-center justify-center">
                                                             <Check size={10} color="white" strokeWidth={4} />
                                                         </View>
-                                                    ) : tier.label === 'Nyame' ? (
+                                                    ) : tier.label === 'Bonwire' ? (
                                                         <Gem size={14} color={done ? 'white' : 'rgba(255,255,255,0.4)'} />
-                                                    ) : tier.label === 'Ohene' ? (
+                                                    ) : tier.label === 'Obrempong' ? (
                                                         <Crown size={14} color={done ? 'white' : 'rgba(255,255,255,0.4)'} />
                                                     ) : (
                                                         <View className="w-2.5 h-2.5 rounded-full bg-brand-surface" />
@@ -1071,9 +1160,11 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                         </View>
                         );
                     })()}
+                    </Reveal>
 
 
 
+                    <Reveal show={stage >= 3}>
                     {/* Taste profile — the guest's public taste, plus their private dietary needs (only they and their hosts see those) */}
                     {!isCookMode && <TasteProfileCard prefs={prefs} />}
 
@@ -1141,23 +1232,34 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                             </TouchableOpacity>
                         ))}
                     </View>
+                    </Reveal>
 
-                    {/* Adinkra footer: Gye Nyame, drawn as two hooked spirals around an S-shaped spine */}
-                    <View className="items-center justify-center pt-2 pb-8">
-                        <Svg width={56} height={56} viewBox="0 0 100 100" fill="none">
-                            <Path d="M50 12 C 30 22 30 40 50 50 C 70 60 70 78 50 88" stroke={palette.accent} strokeWidth={5} strokeLinecap="round" />
-                            <Path d="M50 12 C 36 7 21 13 21 26 C 21 35 30 37 34 32" stroke={palette.accent} strokeWidth={5} strokeLinecap="round" />
-                            <Path d="M50 88 C 64 93 79 87 79 74 C 79 65 70 63 66 68" stroke={palette.accent} strokeWidth={5} strokeLinecap="round" />
-                            <Path d="M46 31 C 56 22 71 25 73 35 C 74 42 67 44 63 40" stroke={palette.accent} strokeWidth={5} strokeLinecap="round" />
-                            <Path d="M54 69 C 44 78 29 75 27 65 C 26 58 33 56 37 60" stroke={palette.accent} strokeWidth={5} strokeLinecap="round" />
-                            <Circle cx="50" cy="50" r="3" fill={palette.accent} />
-                        </Svg>
-                        <Text className="text-brand-muted text-micro font-sans-medium tracking-widest mt-2 uppercase">
+                    <Reveal show={stage >= 4}>
+                    {/* Footer: Adinkra motto and version (the Gye Nyame symbol was removed) */}
+                    <View className="items-center justify-center pt-2 pb-3">
+                        <Text className="text-brand-muted text-micro font-sans-medium tracking-widest uppercase">
                             GYE NYAME • EXCEPT GOD
                         </Text>
                         <Text className="text-brand-muted text-micro font-sans mt-1">Version 1.0.0</Text>
                     </View>
-                </ScrollView>
+                    </Reveal>
+                </Animated.ScrollView>
+
+                {/* Floating switch between hosting and eating, centred just above the tab bar */}
+                {canSwitchMode && (
+                    <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: showBack ? 20 : Math.max(0, 88 - insets.bottom) + 14, alignItems: 'center' }}>
+                        <TouchableOpacity
+                            activeOpacity={0.88}
+                            onPress={handleToggleWithLoader}
+                            accessibilityRole="button"
+                            accessibilityLabel={isCookMode ? 'Switch to eating' : 'Switch to hosting'}
+                            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: palette.ink, borderRadius: 9999, paddingVertical: 10, paddingHorizontal: 18, shadowColor: palette.ink, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.3, shadowRadius: 14, elevation: 8 }}
+                        >
+                            <ArrowRightLeft size={16} color="#FBF5F2" strokeWidth={2} />
+                            <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: '#FBF5F2' }}>{isCookMode ? 'Switch to eating' : 'Switch to hosting'}</Text>
+                        </TouchableOpacity>
+                    </View>
+                )}
             </View>
 
             {switchingMode && (

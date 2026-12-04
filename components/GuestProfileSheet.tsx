@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Image, Modal, Pressable, TouchableOpacity } from 'react-native';
+import { View, Text, Modal, Pressable, TouchableOpacity } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { BadgeCheck, X } from 'lucide-react-native';
 import { palette, type, fonts } from '@/constants/theme';
 import TasteProfile from '@/components/TasteProfile';

@@ -1,13 +1,9 @@
 import { Stack } from 'expo-router';
-import { useAppStore } from '@/lib/store';
-import MessagesInbox from '@/components/MessagesInbox';
 
+// The Explore tab is the guest's map. Hosts don't see this tab at all (it is hidden in Kitchen Mode), so this layout always
+// renders its stack. It used to swap the whole stack for a different screen when Kitchen Mode switched on, and switching back
+// then rebuilt the stack from a stale saved state, which crashed with "Cannot read property 'stale' of undefined".
 export default function ExploreLayout() {
-    const isCookMode = useAppStore(state => state.isCookMode);
-
-    // In Kitchen Mode this tab is the host's Messages inbox, not the guest map.
-    if (isCookMode) return <MessagesInbox showBack={false} />;
-
     return (
         <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" />

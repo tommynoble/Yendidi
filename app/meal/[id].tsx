@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, Share as RNShare } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, Share as RNShare } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Share, Heart, Clock, ChevronRight, MapPin, Navigation, Star, Plus, Minus, Flame, Users, ShoppingCart } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -11,10 +12,11 @@ import { formatPotCountdown } from '@/lib/countdown';
 import { getDishImage } from '@/constants/Images';
 import CartToast from '@/components/CartToast';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CONTENT_W } from '@/lib/layout';
 
 const FAVORITES_KEY = 'yendidii_favorites';
 
-const { width } = Dimensions.get('window');
+const width = CONTENT_W;
 
 // Hook to fetch the main dish from Supabase
 const useMainDish = (id: string) => {
@@ -46,7 +48,7 @@ const useListings = (dishName: string) => {
                 .from('listings')
                 .select(`
                   *,
-                  profiles (full_name, avatar_url, rating, served_count)
+                  profiles (full_name, kitchen_name, avatar_url, rating, served_count)
                 `)
                 .ilike('title', `%${keyword}%`)
                 .eq('available', true);
@@ -161,7 +163,7 @@ export default function MealDetailScreen() {
             image: cookItem.image || mainDish.base_image_url,
             price: Number(cookItem.price),
             cookId: cookItem.cook_id,
-            cookName: cookItem.profiles?.full_name || 'Chef',
+            cookName: cookItem.profiles?.kitchen_name || cookItem.profiles?.full_name || 'Host',
         }, qty);
 
         setCartToast({ visible: true, message: `${qty}x ${cookItem.title} added to your cart.` });
@@ -342,7 +344,7 @@ export default function MealDetailScreen() {
                                                 className="mt-0.5 flex-row items-center gap-1"
                                             >
                                                 <Text className="text-sm text-text-sub font-medium font-sans-medium">
-                                                    by {cookItem.profiles?.full_name}
+                                                    by {cookItem.profiles?.kitchen_name || cookItem.profiles?.full_name}
                                                 </Text>
                                                 <Text className="text-gray-300 text-xs">•</Text>
                                                 <View className="flex-row items-center gap-0.5">

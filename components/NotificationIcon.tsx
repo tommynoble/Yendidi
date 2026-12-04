@@ -1,5 +1,5 @@
-import React from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { View, Animated, Easing, AccessibilityInfo } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import CountBadge from '@/components/CountBadge';
 import { palette } from '@/constants/theme';
@@ -8,7 +8,36 @@ import { palette } from '@/constants/theme';
 const LIFT_COLOR = 'rgba(140, 53, 18, 0.07)';
 
 // Notifications bell. With `count` a number badge sits on its top-right corner (hidden at 0); `hasUnread` alone gives a plain dot.
-export default function NotificationIcon({ size = 24, color = palette.inkSoft, hasUnread = false, count = 0 }: { size?: number; color?: string; hasUnread?: boolean; count?: number }) {
+export default function NotificationIcon({ size = 24, color = palette.inkSoft, hasUnread = false, count = 0, ring = false }: { size?: number; color?: string; hasUnread?: boolean; count?: number; ring?: boolean }) {
+    // While `ring` is on, the bell gives a small wiggle, then rests a few seconds, and repeats. It stops as soon as `ring` is off.
+    const swing = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+        if (!ring) {
+            swing.setValue(0);
+            return;
+        }
+        let cancelled = false;
+        let loop: Animated.CompositeAnimation | null = null;
+        AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
+            if (cancelled || reduce) return;
+            const step = (toValue: number, duration: number) => Animated.timing(swing, { toValue, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: true });
+            loop = Animated.loop(
+                Animated.sequence([
+                    Animated.delay(1200),
+                    step(1, 90), step(-1, 130), step(0.7, 120), step(-0.5, 110), step(0.25, 100), step(0, 90),
+                    Animated.delay(3600),
+                ]),
+            );
+            loop.start();
+        }).catch(() => {});
+        return () => {
+            cancelled = true;
+            loop?.stop();
+            swing.setValue(0);
+        };
+    }, [ring, swing]);
+    const rotate = swing.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] });
+
     const bell = (stroke: string) => (
         <>
             <Path
@@ -23,13 +52,16 @@ export default function NotificationIcon({ size = 24, color = palette.inkSoft, h
     );
     return (
         <View style={{ width: size, height: size }}>
-            <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ position: 'absolute', top: 1, left: 0 }}>
-                {bell(LIFT_COLOR)}
-            </Svg>
-            <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-                {bell(color)}
-                {hasUnread && count < 1 && <Circle cx="18" cy="5" r="4" fill={palette.accent} stroke={palette.canvas} strokeWidth={1.5} />}
-            </Svg>
+            {/* The bell swings from its top; the number badge stays still */}
+            <Animated.View style={{ width: size, height: size, transform: [{ rotate }], transformOrigin: '50% 12%' }}>
+                <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ position: 'absolute', top: 1, left: 0 }}>
+                    {bell(LIFT_COLOR)}
+                </Svg>
+                <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+                    {bell(color)}
+                    {hasUnread && count < 1 && <Circle cx="18" cy="5" r="4" fill={palette.accent} stroke={palette.canvas} strokeWidth={1.5} />}
+                </Svg>
+            </Animated.View>
             <CountBadge count={count} />
         </View>
     );

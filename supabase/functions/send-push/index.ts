@@ -22,17 +22,33 @@ async function sendToUsers(userIds: string[], title: string, body: string, data:
         .in('user_id', userIds);
 
     const pushTokens = (tokens || []).map((t: { token: string }) => t.token);
-    if (pushTokens.length === 0) return;
+    if (pushTokens.length === 0) {
+        // Nobody to send to: say so in the function's Logs instead of failing silently.
+        console.log(`push "${title}": no push token saved for user(s) ${userIds.join(', ')}`);
+        return;
+    }
 
     const messages = pushTokens.map((to: string) => ({ to, sound: 'default', title, body, data }));
 
     // Expo caps batches at 100 messages per request.
     for (let i = 0; i < messages.length; i += 100) {
-        await fetch(EXPO_PUSH_URL, {
+        const res = await fetch(EXPO_PUSH_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify(messages.slice(i, i + 100)),
         });
+        // Expo answers with one ticket per message. A rejected one (bad token, missing Apple credentials, ...) shows up in the Logs.
+        try {
+            const json = await res.json();
+            const tickets: any[] = Array.isArray(json?.data) ? json.data : json?.data ? [json.data] : [];
+            tickets.forEach((t, k) => {
+                if (t?.status === 'ok') console.log(`push "${title}": accepted by Expo (ticket ${t.id})`);
+                else console.error(`push "${title}": Expo refused token ${String(messages[i + k]?.to).slice(0, 24)}...: ${t?.message || JSON.stringify(t)} ${t?.details?.error || ''}`);
+            });
+            if (!tickets.length) console.error(`push "${title}": unexpected Expo reply ${JSON.stringify(json).slice(0, 300)}`);
+        } catch {
+            console.error(`push "${title}": could not read Expo's reply (HTTP ${res.status})`);
+        }
     }
 }
 
@@ -130,6 +146,21 @@ Deno.serve(async (req) => {
             if (copy) {
                 await sendToUsers([record.user_id], copy.title, copy.body, { orderId: record.id });
             }
+        }
+
+        // A guest has booked: tell the host straight away, so they can accept it.
+        if (table === 'orders' && type === 'INSERT' && record.cook_id) {
+            const { dish, eventAt } = await orderContext(record.id);
+            const { data: guest } = await supabase.from('profiles').select('full_name').eq('id', record.user_id).single();
+            const { data: items } = await supabase.from('order_items').select('quantity').eq('order_id', record.id);
+            const seats = (items || []).reduce((n: number, i: { quantity: number | null }) => n + (i.quantity || 1), 0) || 1;
+            const guestName = String(guest?.full_name || 'A guest').trim().split(/\s+/)[0];
+            await sendToUsers(
+                [record.cook_id],
+                'New booking',
+                `${guestName} booked ${seats} ${seats === 1 ? 'seat' : 'seats'} for ${dish}${eventAt ? ` on ${formatEvent(eventAt)}` : ''}.`,
+                { orderId: record.id }
+            );
         }
 
         if (

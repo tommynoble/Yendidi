@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { View, Text, Image, Pressable, Animated } from 'react-native';
+import { View, Text, Pressable, Animated } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { palette } from '@/constants/theme';
 
 // No "who bought this" data yet — a deterministic placeholder count/faces per

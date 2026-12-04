@@ -79,7 +79,8 @@ export async function markConversationRead(conversationId: string) {
 }
 
 export async function unreadMessageCount(me: string): Promise<number> {
-    const { conversations, blockedIds } = await fetchConversations(me).catch(() => ({ conversations: [] as Conversation[], blockedIds: [] as string[] }));
+    // If this can't be loaded (no signal for a moment) it throws, so the badge keeps its last number instead of dropping to zero.
+    const { conversations, blockedIds } = await fetchConversations(me);
     return conversations.filter(c => isUnread(c, me) && !blockedIds.includes(otherPersonId(c, me))).length;
 }
 

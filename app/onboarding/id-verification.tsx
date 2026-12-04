@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Alert, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Redirect, useRouter, useLocalSearchParams } from 'expo-router';
 import { IdCard, BookUser, Car, ShieldCheck, ScanFace, Lock, Check, LucideIcon } from 'lucide-react-native';
 import { Button } from '@/components/ui/Button';
 import { OnboardingHeader } from '@/components/ui/OnboardingHeader';
 import { palette, type, fonts } from '@/constants/theme';
 import { hasPrimedPermissions } from '@/lib/permissionsOnboarding';
-import { BOOKING_ID_REASON, skipIdCheckForNow, runAfterIdGate } from '@/lib/idVerification';
+import { BOOKING_ID_REASON, REQUIRE_ID_TO_BOOK, skipIdCheckForNow, runAfterIdGate } from '@/lib/idVerification';
 
 // Soft gate: guests can skip now and browse freely, and are asked again before their first "Reserve a Seat".
 // Set to true for a hard gate (no skip). Don't turn it on until the scan itself is wired up, or guests get stuck here.
@@ -20,6 +20,8 @@ const ID_OPTIONS: { id: string; icon: LucideIcon; title: string; note: string }[
 ];
 
 export default function IdVerificationScreen() {
+    // Hidden until ID checks are switched on (REQUIRE_ID_TO_BOOK in lib/idVerification.ts): nobody should land on a "coming soon" page.
+    if (!REQUIRE_ID_TO_BOOK) return <Redirect href="/(tabs)" />;
     const router = useRouter();
     // Opened from "Reserve a Seat" / checkout with ?reason=book: the guest needs verifying to book, so show why,
     // and "Maybe later" goes back to what they were doing instead of on through sign-up.

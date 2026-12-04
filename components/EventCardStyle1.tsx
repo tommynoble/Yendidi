@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Image, TouchableOpacity, Pressable } from 'react-native';
+import { View, Text, TouchableOpacity, Pressable } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { Calendar as CalendarIcon } from 'lucide-react-native';
 import { format } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
@@ -7,7 +8,7 @@ import { formatPotCountdownBadge, isPotCountdownActive } from '@/lib/countdown';
 import { palette, type, fonts } from '@/constants/theme';
 import HeartButton from '@/components/HeartButton';
 import HostRow from '@/components/HostRow';
-import PeopleIcon from '@/components/PeopleIcon';
+import StoolIcon from '@/components/StoolIcon';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 
 type Props = {
@@ -42,7 +43,7 @@ export default function EventCardStyle1({ item, saved, onToggleSaved, animatingL
             >
               <View style={{ backgroundColor: palette.surface, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                 <View style={{ position: 'relative', height: 300, backgroundColor: '#F2DFD7' }}>
-                  <Image source={getDishImage(item.title || item.name, item.image)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <Image source={getDishImage(item.title || item.name, item.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                   <AnimatedHeartOverlay visible={animatingLike} />
                   <HeartButton saved={saved} onPress={onToggleSaved} size={36} iconSize={18} style={{ position: 'absolute', top: 12, right: 12 }} />
                   {item.order_deadline && isPotCountdownActive(item.order_deadline) && (
@@ -80,7 +81,7 @@ export default function EventCardStyle1({ item, saved, onToggleSaved, animatingL
                 </View>
                 <View style={{ padding: 16, paddingBottom: 16 }}>
                   <View style={{ marginBottom: 6 }}>
-                    <HostRow showAvatar={false} showName={false} location={item.profiles?.location} />
+                    <HostRow showAvatar={false} showName={false} location={item.location_text?.trim()} />
                   </View>
                   <Text style={{ ...type.card, fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.ink }} numberOfLines={2}>{item.title || item.name}</Text>
                   {!!item.description?.trim() && (
@@ -90,7 +91,7 @@ export default function EventCardStyle1({ item, saved, onToggleSaved, animatingL
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.5)' }}>
                     <View style={{ flexShrink: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        <PeopleIcon height={10} />
+                        <StoolIcon size={14} color={palette.accent} strokeWidth={2} />
                         <Text style={{ ...type.micro, color: palette.muted, flexShrink: 1 }} numberOfLines={1}>
                           {item.portions_available > 0 ? `${item.portions_available} spot${item.portions_available === 1 ? '' : 's'} left` : 'Fully booked'}
                         </Text>

@@ -21,11 +21,12 @@ type TimeLocationCardsProps = {
 
 // Two compact stacked cards: when, and where (Time & Location Cards_margin.svg).
 export default function TimeLocationCards({ dateTitle, timeLine, timeNote, locationTitle, locationTag, locationLine, locationNote, confirmed = false, onConfirmPress }: TimeLocationCardsProps) {
-    const card = { backgroundColor: palette.surface, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 } as const;
+    // One card holds both rows; a thin line, not a gap, separates when from where.
+    const card = { paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 10 } as const;
     const iconBox = { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' } as const;
 
     return (
-        <View style={{ gap: 8 }}>
+        <View style={{ backgroundColor: palette.surface, borderRadius: 16, paddingHorizontal: 12 }}>
             <View style={card}>
                 <View style={[iconBox, { backgroundColor: '#FFDBCE' }]}>
                     <Calendar size={16} color="#370E00" />
@@ -35,7 +36,8 @@ export default function TimeLocationCards({ dateTitle, timeLine, timeNote, locat
                     {!!timeLine && <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_500Medium', color: palette.bodyText }}>{timeLine}</Text>}
                     {!!timeNote && <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_700Bold', color: palette.accent, marginTop: 1 }}>{timeNote}</Text>}
                 </View>
-                {/* Tap to confirm you're coming; tap again to undo */}
+                {/* Optional "tap to confirm" pill: only drawn when a screen gives it something real to do */}
+                {!!onConfirmPress && (
                 <TouchableOpacity
                     onPress={onConfirmPress}
                     activeOpacity={0.8}
@@ -56,9 +58,10 @@ export default function TimeLocationCards({ dateTitle, timeLine, timeNote, locat
                     {confirmed && <CheckCircle2 size={14} color={palette.accent} />}
                     <Text style={{ ...type.micro, color: confirmed ? palette.accent : palette.ink }}>{confirmed ? 'Confirmed' : 'Tap to confirm'}</Text>
                 </TouchableOpacity>
+                )}
             </View>
 
-            <View style={card}>
+            <View style={[card, { borderTopWidth: 1, borderTopColor: 'rgba(194, 83, 39,0.15)' }]}>
                 <View style={[iconBox, { backgroundColor: '#FFDBCE' }]}>
                     <MapPin size={16} color="#370E00" />
                 </View>

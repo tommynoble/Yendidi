@@ -1,12 +1,14 @@
 import React from 'react';
-import { View, Text, ScrollView, Image, TouchableOpacity, Linking, Dimensions } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Linking, Dimensions } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Calendar, MapPin, Ticket, ExternalLink } from 'lucide-react-native';
 import { palette, type, fonts } from '@/constants/theme';
 import { getPass } from '@/lib/passes';
+import { CONTENT_W } from '@/lib/layout';
 
-const { width } = Dimensions.get('window');
+const width = CONTENT_W;
 const ICONS = { calendar: Calendar, pin: MapPin, ticket: Ticket } as const;
 
 // Page for an Exclusive YenDidii Pass: photo, what it is, the confirmed details, and one real action when there is an official link.
@@ -40,9 +42,9 @@ export default function PassScreen() {
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 48 }}>
                 <View style={{ width, height: 340, backgroundColor: pass.bgColor ?? '#F2DFD7', alignItems: 'center', justifyContent: 'center' }}>
                     {pass.anchor === 'logo' ? (
-                        <Image source={pass.image ?? { uri: pass.imageUrl }} style={{ width: width * 0.7, height: 160 }} resizeMode="contain" />
+                        <Image source={pass.image ?? { uri: pass.imageUrl }} style={{ width: width * 0.7, height: 160 }} contentFit="contain" />
                     ) : (
-                        <Image source={pass.image ?? { uri: pass.imageUrl }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                        <Image source={pass.image ?? { uri: pass.imageUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                     )}
                 </View>
 

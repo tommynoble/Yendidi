@@ -1,15 +1,16 @@
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 
 // Guests browse freely; the first time they try to book, they must have passed an ID check.
 // Flip this off to let anyone book (e.g. while testing, or until a verification provider is connected).
-export const REQUIRE_ID_TO_BOOK = true;
+export const REQUIRE_ID_TO_BOOK = false;
 
 export const BOOKING_ID_REASON = 'Hosts open their real homes. Verify your ID once, and you can book any table.';
 
 // Whether the signed-in user has passed the ID check. The flag is set only by the server, never by the app.
 export async function isIdVerified(): Promise<boolean> {
     try {
-        const { data: { user } } = await supabase.auth.getUser();
+        const user = await getLocalUser();
         if (!user) return false;
         const { data } = await supabase.from('profiles').select('id_verified').eq('id', user.id).maybeSingle();
         return !!(data as any)?.id_verified;

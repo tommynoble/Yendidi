@@ -6,8 +6,8 @@ import { palette, type, fonts } from '@/constants/theme';
 // and the cards after it. Change this once to retune every section heading.
 export const SECTION_HEADER_SPACING = 8;
 
-// Between the muted and body-text browns: readable, but a touch softer than the paragraph text beneath it.
-const SUBTITLE_COLOR = '#6B4F46';
+// Deep brown, just under the heading's own ink, so the line under a heading reads clearly on the cream background.
+const SUBTITLE_COLOR = '#4A2F28';
 
 type SectionHeaderProps = {
     title: string;
@@ -61,7 +61,7 @@ export default function SectionHeader({
                 )}
             </View>
             {!!subtitle && (
-                <Text style={{ ...type.body, fontFamily: fonts.medium, color: SUBTITLE_COLOR, marginTop: 2 }}>{subtitle}</Text>
+                <Text numberOfLines={2} style={{ ...type.body, fontFamily: fonts.medium, color: SUBTITLE_COLOR, marginTop: 2 }}>{subtitle}</Text>
             )}
         </View>
     );

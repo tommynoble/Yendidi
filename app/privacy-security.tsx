@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Switch, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Switch, Platform, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, ShieldCheck, KeyRound, MonitorSmartphone, Smartphone, Mail, Clock, Check, Circle, EyeOff, LogOut, Trash2, TriangleAlert } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, FileText, ShieldCheck, KeyRound, MonitorSmartphone, Smartphone, Mail, Clock, Check, Circle, EyeOff, LogOut, Trash2, TriangleAlert } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 import { palette, fonts } from '@/constants/theme';
+import * as WebBrowser from 'expo-web-browser';
 
 const cardBorder = 'rgba(194, 83, 39, 0.25)';
 const fieldBorder = 'rgba(194, 83, 39, 0.14)';
@@ -29,6 +30,9 @@ function SectionHeading({ icon: Icon, title, right, color = palette.accent }: { 
         </View>
     );
 }
+
+// The Kitchen Door Cloaking switch is hidden for now. Set to true to bring it back; the setting itself and its database column are untouched.
+const SHOW_KITCHEN_PRIVACY = false;
 
 export default function PrivacySecurityScreen() {
     const router = useRouter();
@@ -141,10 +145,26 @@ export default function PrivacySecurityScreen() {
         );
     };
 
+    // Photos the user uploaded sit in file storage, outside the database rows the delete function removes, so clear them first.
+    // Best effort: if a bucket can't be listed the account is still deleted.
+    const removeMyFiles = async () => {
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return;
+            for (const bucket of ['avatars', 'listing-images']) {
+                const { data: files } = await supabase.storage.from(bucket).list(user.id, { limit: 1000 });
+                const paths = (files || []).filter((f) => f.name).map((f) => `${user.id}/${f.name}`);
+                if (paths.length) await supabase.storage.from(bucket).remove(paths);
+            }
+        } catch {
+            // ignore: nothing to clean up, or not allowed to list
+        }
+    };
+
     const handleDeleteAccount = () => {
         Alert.alert(
             'Delete Account',
-            'This permanently deletes your account, orders, listings, and reviews. This cannot be undone.',
+            'This permanently deletes your account, profile, bookings, listings, messages, reviews and uploaded photos. This cannot be undone.',
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
@@ -162,6 +182,7 @@ export default function PrivacySecurityScreen() {
                                     onPress: async () => {
                                         try {
                                             setDeleting(true);
+                                            await removeMyFiles();
                                             const { error } = await supabase.rpc('delete_user_account');
                                             if (error) throw error;
                                             await supabase.auth.signOut();
@@ -339,7 +360,7 @@ export default function PrivacySecurityScreen() {
                             </View>
 
                             {/* Kitchen privacy (hosts only) */}
-                            {isHost && (
+                            {SHOW_KITCHEN_PRIVACY && isHost && (
                                 <View style={{ marginBottom: 26 }}>
                                     <SectionHeading icon={EyeOff} title="Kitchen Privacy" />
                                     <View style={{ ...card, padding: 14 }}>
@@ -364,6 +385,28 @@ export default function PrivacySecurityScreen() {
                                     </View>
                                 </View>
                             )}
+
+                            {/* Legal: the policy and terms must be reachable from inside the app */}
+                            <View style={{ marginBottom: 20 }}>
+                                <SectionHeading icon={FileText} title="Legal" />
+                                <View style={{ ...card, padding: 0, overflow: 'hidden' }}>
+                                    {[
+                                        { label: 'Privacy Policy', url: 'https://yendidii.com/privacy-policy' },
+                                        { label: 'Terms of Service', url: 'https://yendidii.com/terms' },
+                                    ].map((row, i) => (
+                                        <TouchableOpacity
+                                            key={row.label}
+                                            onPress={() => WebBrowser.openBrowserAsync(row.url, { controlsColor: palette.accent, toolbarColor: palette.canvas })}
+                                            activeOpacity={0.7}
+                                            accessibilityRole="link"
+                                            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, height: 52, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: 'rgba(221,193,182,0.5)' }}
+                                        >
+                                            <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: palette.ink }}>{row.label}</Text>
+                                            <ChevronRight size={18} color={palette.muted} />
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
+                            </View>
 
                             {/* Account operations */}
                             <View style={{ marginBottom: 8 }}>

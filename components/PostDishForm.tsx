@@ -1,16 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, Image, TextInput, ScrollView, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Switch } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, ScrollView, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Switch } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { UtensilsCrossed, Camera, Plus, X, History, ChevronDown, ChevronUp, ArrowLeft, MapPin, Navigation, Lock, Clock, Users, Wheat, Soup, Flame, Apple, Fish, Cake, Leaf, Sprout } from 'lucide-react-native';
+import { UtensilsCrossed, Camera, Plus, X, ChevronLeft, ChevronRight, History, ChevronDown, ChevronUp, ArrowLeft, MapPin, Navigation, Lock, Clock, Users, Wheat, Soup, Flame, Apple, Fish, Cake, Leaf, Sprout } from 'lucide-react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { decode } from 'base64-arraybuffer';
 import { addDays, format, parseISO } from 'date-fns';
+import SchedulePicker from '@/components/SchedulePicker';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import ProcessLoader from '@/components/ProcessLoader';
 import { palette, type, fonts } from '@/constants/theme';
+import { shrinkForUpload, PHOTO_MAX_EDGE } from '@/lib/imageUpload';
 import { DAYS, TIME_PRESETS, MIN_GAP_DAYS, MAX_SESSIONS, SESSION_SERVING_CAP, nextDateForWeekday, isTooCloseToExistingSessions } from '@/lib/schedule';
 
 const CATEGORY_ICONS: { [key: string]: React.ComponentType<any> } = {
@@ -54,34 +58,38 @@ function HostDayPicker({ sessions, selectedId, onSelect, editId, onSessionCreate
   editId?: string;
   onSessionCreated: (id: string) => void;
 }) {
-  const [showAdd, setShowAdd] = useState(sessions.length === 0);
-  const [day, setDay] = useState<number | null>(null);
+  // The add form shows when the host asked for it, or when there are no host days at all. Working it out each render (instead of once at
+  // the start) means the list appears as soon as the saved host days finish loading.
+  const [wantsAdd, setWantsAdd] = useState(false);
+  const showAdd = wantsAdd || sessions.length === 0;
+  const setShowAdd = setWantsAdd;
+  const [pickedDate, setPickedDate] = useState<Date | null>(null);
   const [time, setTime] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const canAddMore = sessions.length < MAX_SESSIONS;
 
   const handleCreate = async () => {
-    if (day === null || !time) {
+    if (!pickedDate || !time) {
       Alert.alert('Incomplete', 'Pick a day and time for your host day.');
       return;
     }
-    const candidateDate = nextDateForWeekday(day);
+    const candidateDate = pickedDate;
     if (isTooCloseToExistingSessions(candidateDate, sessions)) {
       Alert.alert('Too Close', `Cooking sessions need at least ${MIN_GAP_DAYS} full days between them.`);
       return;
     }
     setCreating(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getLocalUser();
       if (!user) throw new Error('Not logged in');
       const { data, error } = await supabase
         .from('cook_sessions')
-        .insert({ cook_id: user.id, session_date: candidateDate.toISOString().split('T')[0], start_time: `${time}:00` })
+        .insert({ cook_id: user.id, session_date: format(candidateDate, 'yyyy-MM-dd'), start_time: `${time}:00` })
         .select()
         .single();
       if (error) throw error;
       setShowAdd(false);
-      setDay(null);
+      setPickedDate(null);
       setTime(null);
       onSessionCreated(data.id);
     } catch (err: any) {
@@ -139,34 +147,7 @@ function HostDayPicker({ sessions, selectedId, onSelect, editId, onSessionCreate
           {sessions.length === 0 && (
             <Text style={{ ...type.body, color: palette.muted, marginBottom: 10 }}>No host days set up yet. Add one right here.</Text>
           )}
-          <Text style={label}>Day</Text>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}>
-            {DAYS.map((d) => {
-              const selected = day === d.value;
-              return (
-                <TouchableOpacity
-                  key={d.value}
-                  onPress={() => setDay(d.value)}
-                  accessibilityState={{ selected }}
-                  style={{ width: 42, height: 52, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? palette.accent : palette.canvas }}
-                >
-                  <Text style={{ ...type.meta, fontFamily: fonts.bold, color: selected ? 'white' : palette.ink }}>{d.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-          <Text style={label}>Pickup time</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-            {TIME_PRESETS.map((t) => {
-              const selected = time === t.value;
-              return (
-                <TouchableOpacity key={t.value} onPress={() => setTime(t.value)} accessibilityState={{ selected }} style={{ ...chip(selected), flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Clock size={13} color={selected ? 'white' : palette.muted} />
-                  <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: selected ? 'white' : palette.ink }}>{t.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          <SchedulePicker date={pickedDate} time={time} onChangeDate={setPickedDate} onChangeTime={setTime} maximumDate={addDays(new Date(), 13)} existingSessions={sessions} />
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TouchableOpacity
               onPress={handleCreate}
@@ -177,7 +158,7 @@ function HostDayPicker({ sessions, selectedId, onSelect, editId, onSessionCreate
             </TouchableOpacity>
             {sessions.length > 0 && (
               <TouchableOpacity
-                onPress={() => { setShowAdd(false); setDay(null); setTime(null); }}
+                onPress={() => { setShowAdd(false); setPickedDate(null); setTime(null); }}
                 style={{ paddingHorizontal: 18, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: palette.accent, alignItems: 'center' }}
               >
                 <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.accent }}>Cancel</Text>
@@ -209,6 +190,11 @@ function RescheduleHostDay({ session, otherSessions, listingId, bookedCount, onD
   );
 
   const handleSave = async () => {
+    // The calendar lets any day be tapped, so the two-day gap between host days is checked here.
+    if (isTooCloseToExistingSessions(parseISO(date), otherSessions)) {
+      Alert.alert('Too Close', `Cooking sessions need at least ${MIN_GAP_DAYS} full days between them.`);
+      return;
+    }
     setSaving(true);
     try {
       const { error: sessionError } = await supabase
@@ -261,37 +247,14 @@ function RescheduleHostDay({ session, otherSessions, listingId, bookedCount, onD
         </TouchableOpacity>
       ) : (
         <View style={{ marginTop: 14 }}>
-          <Text style={label}>New date</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 14 }}>
-            {options.map((d) => {
-              const key = format(d, 'yyyy-MM-dd');
-              const selected = date === key;
-              return (
-                <TouchableOpacity
-                  key={key}
-                  onPress={() => setDate(key)}
-                  accessibilityState={{ selected }}
-                  style={{ width: 58, height: 70, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? palette.accent : palette.canvas }}
-                >
-                  <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: selected ? 'white' : palette.muted }}>{format(d, 'EEE')}</Text>
-                  <Text style={{ ...type.section, color: selected ? 'white' : palette.ink }}>{format(d, 'd')}</Text>
-                  <Text style={{ ...type.micro, color: selected ? 'white' : palette.muted }}>{format(d, 'MMM')}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-          <Text style={label}>Pickup time</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-            {TIME_PRESETS.map((t) => {
-              const selected = time === t.value;
-              return (
-                <TouchableOpacity key={t.value} onPress={() => setTime(t.value)} accessibilityState={{ selected }} style={{ ...chip(selected), flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Clock size={13} color={selected ? 'white' : palette.muted} />
-                  <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: selected ? 'white' : palette.ink }}>{t.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          <SchedulePicker
+            date={parseISO(date)}
+            time={time}
+            onChangeDate={(d) => setDate(format(d, 'yyyy-MM-dd'))}
+            onChangeTime={setTime}
+            maximumDate={addDays(new Date(), 13)}
+            fallbackDates={options}
+          />
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TouchableOpacity
               onPress={handleSave}
@@ -448,14 +411,28 @@ export default function PostDishForm() {
     }
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [4, 3], quality: 0.8, base64: true });
     if (!result.canceled) {
+      // shrink right away so the upload later is small
+      const small = await shrinkForUpload(result.assets[0], PHOTO_MAX_EDGE);
       setImages([...images, result.assets[0].uri]);
-      setImagesBase64([...imagesBase64, result.assets[0].base64 || '']);
+      setImagesBase64([...imagesBase64, small || '']);
     }
   };
 
   const removeImage = (index: number) => {
     setImages(images.filter((_, i) => i !== index));
     setImagesBase64(imagesBase64.filter((_, i) => i !== index));
+  };
+
+  // Swap a photo with its neighbour. The first photo is the main one shown on cards.
+  const moveImage = (from: number, to: number) => {
+    if (to < 0 || to >= images.length) return;
+    const swap = <T,>(list: T[]) => {
+      const next = [...list];
+      [next[from], next[to]] = [next[to], next[from]];
+      return next;
+    };
+    setImages(swap(images));
+    setImagesBase64(swap(imagesBase64));
   };
 
   const uploadImages = async (userId: string) => {
@@ -485,7 +462,7 @@ export default function PostDishForm() {
   const { data: cookProfile, isLoading: isCookProfileLoading } = useQuery({
     queryKey: ['cook-approval-check'],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getLocalUser();
       if (!user) return null;
       const { data } = await supabase.from('profiles').select('role, cook_application_status').eq('id', user.id).single();
       return data;
@@ -499,7 +476,7 @@ export default function PostDishForm() {
   const { data: upcomingSessions = [] } = useQuery({
     queryKey: ['cook-upcoming-sessions'],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getLocalUser();
       if (!user) return [];
       const { data, error } = await supabase
         .from('cook_sessions')
@@ -520,7 +497,7 @@ export default function PostDishForm() {
   const { data: pastEvents = [] } = useQuery({
     queryKey: ['cook-past-events'],
     queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getLocalUser();
       if (!user) return [];
       const { data } = await supabase
         .from('listings')
@@ -641,7 +618,7 @@ export default function PostDishForm() {
 
     setLoading(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getLocalUser();
       if (!user) throw new Error('Not logged in');
 
       const imageUrls = await uploadImages(user.id);
@@ -883,6 +860,29 @@ export default function PostDishForm() {
                         >
                           <X size={15} color="white" />
                         </TouchableOpacity>
+                        {idx === 0 && (
+                          <View style={{ position: 'absolute', top: 10, left: 10, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: palette.accent }}>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: 'white' }}>Main photo</Text>
+                          </View>
+                        )}
+                        {idx > 0 && (
+                          <TouchableOpacity
+                            onPress={() => moveImage(idx, idx - 1)}
+                            accessibilityLabel="Move photo left"
+                            style={{ position: 'absolute', bottom: 10, left: 10, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(61,37,30,0.7)', alignItems: 'center', justifyContent: 'center' }}
+                          >
+                            <ChevronLeft size={18} color="white" />
+                          </TouchableOpacity>
+                        )}
+                        {idx < images.length - 1 && (
+                          <TouchableOpacity
+                            onPress={() => moveImage(idx, idx + 1)}
+                            accessibilityLabel="Move photo right"
+                            style={{ position: 'absolute', bottom: 10, right: 10, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(61,37,30,0.7)', alignItems: 'center', justifyContent: 'center' }}
+                          >
+                            <ChevronRight size={18} color="white" />
+                          </TouchableOpacity>
+                        )}
                       </View>
                     ))}
                     {images.length < 4 && (

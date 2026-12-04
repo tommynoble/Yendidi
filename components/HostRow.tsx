@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Image } from 'react-native';
+import { View, Text } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { palette } from '@/constants/theme';
 import Svg, { Path } from 'react-native-svg';
 

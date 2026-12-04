@@ -11,6 +11,10 @@ const corsHeaders = {
 //                       server's price for that cart (see place_paid_orders in the database).
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
+// Launch switch. While the secret FREE_RESERVATIONS is "true", a seat is confirmed without taking any payment (no Paystack check).
+// Delete the secret (or set it to anything else) when live payments are ready and every seat has to be paid for again.
+const FREE_RESERVATIONS = Deno.env.get('FREE_RESERVATIONS') === 'true';
+
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
@@ -30,6 +34,21 @@ Deno.serve(async (req) => {
         if (preflight) return json(quote);
         if (!quote?.ok) return json(quote, 400);
         if (!reference) return json({ ok: false, error: 'reference_required' }, 400);
+
+        // Free reservations: the server's own price is recorded as the amount, no money is taken, and the order is marked as a free one.
+        if (FREE_RESERVATIONS) {
+            const { data: freePlaced, error: freeError } = await admin.rpc('place_paid_orders', {
+                p_user: user.id,
+                p_reference: reference,
+                p_paid_pesewas: Math.round(Number(quote.total) * 100),
+                p_items: items,
+                p_promo: promo_code || null,
+                p_method: 'free',
+                p_notes: notes || null,
+            });
+            if (freeError) return json({ ok: false, error: freeError.message }, 400);
+            return json(freePlaced);
+        }
 
         const secretKey = Deno.env.get('PAYSTACK_SECRET_KEY');
         if (!secretKey) return json({ ok: false, error: 'Paystack is not configured on the server yet.' }, 500);

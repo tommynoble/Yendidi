@@ -1,21 +1,28 @@
-import React, { useState } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Modal, TextInput } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Modal, TextInput, Animated, Easing, Pressable } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowLeft, MessageCircle, Phone, MapPin, Clock, Star, Check, ChefHat, Navigation, ShieldCheck, CreditCard, Package, Receipt, X, Utensils, Info, Flame, BadgeCheck, CalendarDays, Ticket, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { ArrowLeft, MessageCircle, Phone, MapPin, Clock, Star, Check, ChefHat, Navigation, ShieldCheck, CreditCard, Package, Receipt, X, Utensils, Info, Flame, BadgeCheck, Calendar, CalendarCheck, Flame as FlameIcon, Home as HomeIcon, Ticket, ChevronDown, ChevronUp, ChevronRight, Share2 } from 'lucide-react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { getDishImage } from '@/constants/Images';
 import { palette, type, fonts } from '@/constants/theme';
+import KitchenPotIcon from '@/components/KitchenPotIcon';
+import { shareReceipt, type ReceiptData } from '@/lib/receiptPdf';
+import PaperReceipt from '@/components/PaperReceipt';
+import * as WebBrowser from 'expo-web-browser';
+import { format } from 'date-fns';
 import { openConversationWithHost } from '@/lib/messaging';
 import { earliestEventAt, bookingTiming, displayStatusFor, tableReadyNow, formatEventHero, formatEventTime, formatEventSentence, countdownLabel } from '@/lib/booking';
 
 const STATUS_STEPS = [
     { key: 'New', label: 'Order placed', icon: Ticket },
-    { key: 'Accepted', label: 'Order accepted', icon: ShieldCheck },
-    { key: 'Cooking', label: 'Cooking', icon: Flame },
-    { key: 'Ready', label: 'Your table is ready', icon: Utensils },
+    { key: 'Accepted', label: 'Order accepted', icon: KitchenPotIcon },
+    { key: 'Cooking', label: 'Cooking', icon: FlameIcon },
+    { key: 'Ready', label: 'Your table is ready', icon: HomeIcon },
     { key: 'Completed', label: 'Enjoyed & completed', icon: Star },
 ];
 
@@ -33,6 +40,30 @@ function Card({ children, compact }: { children: React.ReactNode; compact?: bool
         <View style={{ backgroundColor: palette.surface, borderRadius: 24, borderWidth: 1, borderColor: CARD_BORDER, padding: compact ? 16 : 20, marginHorizontal: 20, marginTop: compact ? 12 : 16, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}>
             {children}
         </View>
+    );
+}
+
+const STEP_CIRCLE = 30;
+
+// A soft ring that swells and fades around a timeline icon, over and over: a quiet cue that there is more to open here.
+function PulseRing({ color, size = STEP_CIRCLE }: { color: string; size?: number }) {
+    const t = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.timing(t, { toValue: 1, duration: 1500, easing: Easing.out(Easing.quad), useNativeDriver: true })
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [t]);
+    return (
+        <Animated.View
+            pointerEvents="none"
+            style={{
+                position: 'absolute', top: 0, left: 0, width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color,
+                opacity: t.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] }),
+                transform: [{ scale: t.interpolate({ inputRange: [0, 1], outputRange: [1, 1.9] }) }],
+            }}
+        />
     );
 }
 
@@ -63,14 +94,16 @@ function SummaryRow({ label, value, chip, small, stacked, last, big }: { label: 
     );
 }
 
-function CardTitle({ icon: Icon, title, right, compact }: { icon: any; title: string; right?: React.ReactNode; compact?: boolean }) {
+function CardTitle({ icon: Icon, title, right, compact }: { icon?: any; title: string; right?: React.ReactNode; compact?: boolean }) {
     return (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: compact ? 12 : 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={{ width: compact ? 30 : 34, height: compact ? 30 : 34, borderRadius: 12, backgroundColor: PEACH, alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon size={compact ? 16 : 18} color={palette.accent} />
-                </View>
-                <Text style={{ fontFamily: fonts.bold, fontSize: compact ? 16 : 17, color: palette.ink }}>{title}</Text>
+                {!!Icon && (
+                    <View style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon size={18} color={palette.surface} />
+                    </View>
+                )}
+                <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.ink }}>{title}</Text>
             </View>
             {right}
         </View>
@@ -87,6 +120,9 @@ export default function OrderDetailScreen() {
     const [submittingReview, setSubmittingReview] = useState(false);
     const [openingChat, setOpeningChat] = useState(false);
     const [showAllSteps, setShowAllSteps] = useState(false);
+    const [receiptOpen, setReceiptOpen] = useState(false);
+    const [passOpen, setPassOpen] = useState(false);
+    const [policyOpen, setPolicyOpen] = useState(false);
 
     // Fetch real order data from Supabase
     const { data: order, isLoading, error, refetch } = useQuery({
@@ -102,6 +138,7 @@ export default function OrderDetailScreen() {
                         price_at_purchase,
                         listings (
                             id,
+                            session_id,
                             title,
                             image,
                             prep_time_minutes,
@@ -138,7 +175,7 @@ export default function OrderDetailScreen() {
     const { data: existingReview } = useQuery({
         queryKey: ['order-review', id],
         queryFn: async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) return null;
             const { data } = await supabase
                 .from('reviews')
@@ -151,11 +188,34 @@ export default function OrderDetailScreen() {
         enabled: !!id,
     });
 
+    // The guest's name for the pass (the person who booked).
+    const { data: guestName } = useQuery({
+        queryKey: ['order-guest-name', order?.user_id],
+        queryFn: async () => {
+            const { data } = await supabase.from('profiles').select('full_name').eq('id', order!.user_id).maybeSingle();
+            return (data?.full_name as string | null) ?? null;
+        },
+        enabled: !!order?.user_id,
+    });
+
+    // Some listings keep their date on the host day (cook_sessions) and have no date of their own: read it from there so it still shows.
+    const sessionId = order?.order_items?.[0]?.listings?.session_id as string | undefined;
+    const { data: sessionWhen } = useQuery({
+        queryKey: ['order-session', sessionId],
+        queryFn: async () => {
+            const { data } = await supabase.from('cook_sessions').select('session_date, start_time').eq('id', sessionId as string).maybeSingle();
+            if (!data) return null;
+            const d = new Date(`${data.session_date}T${String(data.start_time).slice(0, 8)}`);
+            return isNaN(d.getTime()) ? null : d.toISOString();
+        },
+        enabled: !!sessionId,
+    });
+
     const handleSubmitReview = async () => {
         if (reviewRating === 0 || !order) return;
         setSubmittingReview(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) throw new Error('Not signed in');
             const cookId = order.order_items?.[0]?.listings?.profiles?.id;
             const listingId = order.order_items?.[0]?.listings?.id;
@@ -199,6 +259,7 @@ export default function OrderDetailScreen() {
             case 'momo_voda': return 'Vodafone Cash';
             case 'momo_airtel': return 'AirtelTigo';
             case 'card': return 'Card';
+        case 'free': return 'Free reservation';
             default: return method || 'Unknown';
         }
     };
@@ -227,12 +288,12 @@ export default function OrderDetailScreen() {
     const handleCancelOrder = () => {
         if (!order || order.status === 'Cancelled' || order.status === 'Completed') return;
         Alert.alert(
-            'Cancel Order',
-            'Are you sure you want to cancel this order? This cannot be undone.',
+            'Cancel Seats',
+            'Are you sure you want to cancel these seats? This cannot be undone.',
             [
-                { text: 'Keep Order', style: 'cancel' },
+                { text: 'Keep Seats', style: 'cancel' },
                 {
-                    text: 'Cancel Order', style: 'destructive', onPress: async () => {
+                    text: 'Cancel Seats', style: 'destructive', onPress: async () => {
                         const { error } = await supabase
                             .from('orders')
                             .update({ status: 'Cancelled' })
@@ -241,6 +302,8 @@ export default function OrderDetailScreen() {
                             Alert.alert('Error', 'Could not cancel order. Please try again.');
                         } else {
                             refetch();
+                            // The Seats list keeps a saved copy; tell it so the cancelled booking moves to History at once.
+                            queryClient.invalidateQueries({ queryKey: ['orders-tab'] });
                         }
                     }
                 },
@@ -273,14 +336,15 @@ export default function OrderDetailScreen() {
     }
 
     const cook = order.order_items?.[0]?.listings?.profiles;
-    const cookLocation = cook?.location || order.order_items?.[0]?.listings?.location_text || null;
+    // What the chef typed on the listing comes first; the host's profile location is only a fallback.
+    const cookLocation = order.order_items?.[0]?.listings?.location_text?.trim() || cook?.location || null;
     const cookLandmark = cook?.location_description || null;
     const cookKitchenName = cook?.kitchen_name || null;
     const hostName = cookKitchenName || cook?.full_name || 'Your host';
     const cookLat = cook?.latitude;
     const cookLng = cook?.longitude;
     // When is the gathering? Until it's close, the guest is simply "confirmed": Cooking/Ready only mean the host is preparing.
-    const eventAt = earliestEventAt(order.order_items);
+    const eventAt = earliestEventAt(order.order_items) ?? (sessionWhen ? new Date(sessionWhen) : null);
     const timing = bookingTiming(eventAt);
     const displayStatus = displayStatusFor(order.status, eventAt);
     const readyNow = tableReadyNow(order.status, eventAt);
@@ -296,14 +360,144 @@ export default function OrderDetailScreen() {
     const isActive = ['New', 'Accepted', 'Cooking', 'Ready'].includes(order.status);
     const journeyDone = order.status === 'Completed' ? STATUS_STEPS.length : Math.max(0, currentStepIndex);
 
+    // The receipt's contents: shown in the View receipt popup and used for the shared PDF.
+    const buildReceiptData = (): ReceiptData => {
+        const items = (order.order_items?.length || 0) > 1
+            ? order.order_items.map((i: any) => ({ title: i.listings?.title || 'Meal', seats: Number(i.quantity) || 1, amount: `₵${(i.price_at_purchase * i.quantity).toFixed(2)}` }))
+            : [{ title: firstItemTitle, seats: seatCount, amount: `₵${Number((order.order_items?.[0]?.price_at_purchase ?? 0) * seatCount || order.total || 0).toFixed(2)}` }];
+        const discount = Number(order.discount_amount) > 0
+            ? { label: order.promo_code ? `Promo ${order.promo_code}` : 'Discount', amount: `-₵${Number(order.discount_amount).toFixed(2)}` }
+            : null;
+        const isFree = order.payment_method === 'free';
+        const paid = order.payment_status === 'success' && !isFree;
+        const notes = [order.delivery_address ? `Address: ${order.delivery_address}` : '', order.notes ? `Note: ${order.notes}` : ''].filter(Boolean).join('\n') || null;
+        return {
+            hostName,
+            gathering: eventAt ? formatEventHero(eventAt) : null,
+            items,
+            discount,
+            total: isFree ? 'Free' : `₵${Number(order.total || 0).toFixed(2)}`,
+            method: getPaymentLabel(order.payment_method),
+            paid,
+            statusText: isFree ? 'NO PAYMENT NEEDED' : paid ? 'PAID' : String(order.payment_status || 'Pending').toUpperCase(),
+            booked: formatDate(order.created_at),
+            reference: order.payment_reference ? String(order.payment_reference) : null,
+            notes,
+        };
+    };
+
+    // Shared as a PDF in the paper till-slip design (see lib/receiptPdf.ts). A build without the print module shares plain text instead.
+    const handleShareReceipt = () => {
+        const data = buildReceiptData();
+        const { items, discount, paid } = data;
+        const lines: string[] = ['YenDidii receipt', `Host: ${data.hostName}`];
+        if (data.gathering) lines.push(`Gathering: ${data.gathering}`);
+        lines.push('');
+        items.forEach((i) => lines.push(`${i.title}: ${i.seats} ${i.seats === 1 ? 'seat' : 'seats'} (${i.amount})`));
+        if (discount) lines.push(`${discount.label}: ${discount.amount}`);
+        lines.push(`Total: ${data.total}`, `Method: ${data.method}`, `Payment: ${paid ? 'Paid' : data.statusText}`);
+        if (data.reference) lines.push(`Reference: ${data.reference}`);
+        lines.push(`Booked: ${data.booked}`);
+        shareReceipt(data, lines.join('\n'));
+    };
+
+    // The guest pass ticket. `large` is the full-screen version: a bigger, darker code.
+    const renderPass = (large: boolean) => (
+            <View style={{ borderRadius: 24, overflow: 'hidden', backgroundColor: palette.surface, borderWidth: 1, borderColor: CARD_BORDER, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}>
+                {/* Header */}
+                <View style={{ backgroundColor: palette.accent, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 20 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 15, color: palette.surface }}>YenDidii</Text>
+                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, letterSpacing: 1.5, color: palette.surface }}>GUEST PASS</Text>
+                    </View>
+                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 24, lineHeight: 30, color: palette.surface, marginTop: 18 }} numberOfLines={3}>
+                        {firstItemTitle}
+                    </Text>
+                    <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.surface, marginTop: 8 }}>Hosted by {hostName}</Text>
+                </View>
+
+                {/* Details */}
+                <View style={{ paddingHorizontal: 20, paddingTop: 18, paddingBottom: 20 }}>
+                    <View style={{ flexDirection: 'row', gap: 12 }}>
+                        <View style={{ flex: 1.3 }}>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>DATE</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{eventAt ? format(eventAt, 'EEE, MMM d') : 'To be set'}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>TIME</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{eventAt ? format(eventAt, 'h:mm a') : '-'}</Text>
+                        </View>
+                        <View style={{ flex: 0.8 }}>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>{seatCount === 1 ? 'SEAT' : 'SEATS'}</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{seatCount}</Text>
+                        </View>
+                    </View>
+
+                    {(!!cookLocation || !!guestName) && (
+                        <View style={{ marginTop: 16, flexDirection: 'row', gap: 12 }}>
+                            {!!cookLocation && (
+                                <View style={{ flex: 1.6 }}>
+                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>LOCATION</Text>
+                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, lineHeight: 22, color: palette.ink, marginTop: 2 }}>{cookLocation}</Text>
+                                </View>
+                            )}
+                            {!!guestName && (
+                                <View style={{ flex: 1 }}>
+                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>GUEST</Text>
+                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, lineHeight: 22, color: palette.ink, marginTop: 2 }}>{guestName}</Text>
+                                </View>
+                            )}
+                        </View>
+                    )}
+                </View>
+
+                {/* Tear-off line with a notch cut into each side */}
+                <View style={{ height: 22, justifyContent: 'center' }}>
+                    <View style={{ marginHorizontal: 22, height: 1, overflow: 'hidden' }}>
+                        <View style={{ height: 3, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(194, 83, 39, 0.4)', borderRadius: 0 }} />
+                    </View>
+                    <View style={{ position: 'absolute', left: -11, top: 0, width: 22, height: 22, borderRadius: 11, backgroundColor: palette.canvas }} />
+                    <View style={{ position: 'absolute', right: -11, top: 0, width: 22, height: 22, borderRadius: 11, backgroundColor: palette.canvas }} />
+                </View>
+
+                {/* Pass code: bars drawn from the booking code, with the code written underneath */}
+                <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20 }}>
+                    <View style={{ height: large ? 96 : 36, flexDirection: 'row', borderRadius: 8, overflow: 'hidden' }}>
+                        {passBars.map((bar, i) => (
+                            <View key={i} style={{ flex: bar.w, backgroundColor: bar.dark ? (large ? palette.ink : palette.inkSoft) : 'transparent' }} />
+                        ))}
+                    </View>
+                    <Text style={{ fontFamily: fonts.bold, fontSize: large ? 16 : 12, letterSpacing: 2, color: large ? palette.ink : palette.muted, textAlign: 'center', marginTop: 8 }}>{passCode}</Text>
+
+                    {!!eventAt && (
+                        <TouchableOpacity
+                            onPress={() => Linking.openURL(calendarUrl)}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add to calendar"
+                            style={{ marginTop: 18, height: 52, borderRadius: 26, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.surface }}>Add to calendar</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
+            </View>
+
+    );
+
     const handleMessageHost = async () => {
         if (!cook?.id || openingChat) return;
         setOpeningChat(true);
         try {
             const conversationId = await openConversationWithHost(cook.id);
             router.push(`/messages/${conversationId}`);
-        } catch (e) {
-            Alert.alert("Couldn't open the chat", 'Please check your connection and try again.');
+        } catch (e: any) {
+            // The chat service refuses a chat with yourself, which happens when one account books its own kitchen (e.g. while testing).
+            if (/yourself/i.test(String(e?.message || ''))) {
+                Alert.alert('This is your own kitchen', 'You booked a seat at your own kitchen, so there is nobody else to message. Chats open between a host and a different account.');
+            } else {
+                Alert.alert("Couldn't open the chat", 'Please check your connection and try again.');
+            }
         } finally {
             setOpeningChat(false);
         }
@@ -313,6 +507,29 @@ export default function OrderDetailScreen() {
 
     const firstItem = order.order_items?.[0];
     const firstItemTitle = firstItem?.listings?.title || 'Meal';
+
+    // Guest pass: a short code from the booking id, bars drawn from it, and the add-to-calendar / directions links.
+    const passCode = `YD-${String(order.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+    const passBars = (() => {
+        let seed = 7;
+        for (const ch of passCode) seed = (seed * 31 + ch.charCodeAt(0)) % 100003;
+        const out: { w: number; dark: boolean }[] = [];
+        for (let i = 0; i < 46; i++) {
+            seed = (seed * 1103 + 12345) % 100003;
+            out.push({ w: 1 + (seed % 3), dark: true });
+            seed = (seed * 1103 + 12345) % 100003;
+            out.push({ w: 1 + (seed % 2), dark: false });
+        }
+        return out;
+    })();
+    const calendarUrl = (() => {
+        if (!eventAt) return '';
+        const stamp = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, '');
+        const end = new Date(eventAt.getTime() + 3 * 60 * 60 * 1000);
+        return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(`${firstItemTitle} (YenDidii)`)}&dates=${stamp(eventAt)}/${stamp(end)}&details=${encodeURIComponent(`Hosted by ${hostName}. Pass ${passCode}.`)}&location=${encodeURIComponent(cookLocation || '')}`;
+    })();
+
+
     const extraItemsCount = (order.order_items?.length || 1) - 1;
 
     return (
@@ -323,38 +540,61 @@ export default function OrderDetailScreen() {
                 <TouchableOpacity onPress={() => router.back()} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8 }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Back">
                     <ArrowLeft size={24} color="#2D241E" />
                 </TouchableOpacity>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>Order details</Text>
+                <Text style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>Seat details</Text>
                 <View style={{ width: 40 }} />
             </View>
 
             <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
 
-                {/* Hero: status, title, and when */}
+                {/* Hero: the photo darkened, with status and price on top, then when, the title and the host */}
                 <View style={{ paddingHorizontal: 20, paddingTop: 16 }}>
-                    <View style={{ height: 210, borderRadius: 24, overflow: 'hidden', position: 'relative', borderWidth: 1.5, borderColor: 'rgba(194, 83, 39, 0.35)' }}>
-                        <Image source={getDishImage(firstItemTitle, firstItem?.listings?.image)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-                        {/* Dark only toward the bottom, so the faces in the photo stay clear and the text sits on a calm, even shade */}
+                    <View style={{ height: 224, borderRadius: 24, overflow: 'hidden', position: 'relative', borderWidth: 1.5, borderColor: 'rgba(194, 83, 39, 0.35)' }}>
+                        <Image source={getDishImage(firstItemTitle, firstItem?.listings?.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                        {/* A deep brown wash over the whole photo that gets darker toward the bottom, so the white text always reads */}
                         <LinearGradient
-                            colors={['transparent', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.85)']}
-                            locations={[0, 0.55, 1]}
-                            style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '62%', justifyContent: 'flex-end', paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}
-                        >
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: '#fff' }} numberOfLines={2}>
-                                {firstItemTitle}{extraItemsCount > 0 ? ` +${extraItemsCount} more` : ''}
-                            </Text>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
-                                <CalendarDays size={14} color="rgba(255,255,255,0.9)" />
-                                <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: 'rgba(255,255,255,0.92)' }}>
-                                    {eventAt
-                                        ? `${formatEventHero(eventAt)}${isActive && timing.isFuture ? ` · ${countdownLabel(eventAt)}` : ''}`
-                                        : `Ordered ${formatDate(order.created_at)}`}
+                            colors={['rgba(61, 37, 30, 0.4)', 'rgba(61, 37, 30, 0.62)', 'rgba(40, 22, 17, 0.93)']}
+                            locations={[0, 0.5, 1]}
+                            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+                        />
+
+                        {/* Top: status on the left, price and seats on the right */}
+                        <View style={{ position: 'absolute', top: 12, left: 14, right: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9999, backgroundColor: palette.surface }}>
+                                <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: statusChipLabel === 'Confirmed' ? '#007A33' : getStatusColor(displayStatus) }} />
+                                <Text style={{ fontFamily: fonts.extrabold, fontSize: 12.5, color: statusChipLabel === 'Confirmed' ? '#007A33' : getStatusColor(displayStatus) }}>{statusChipLabel}</Text>
+                            </View>
+                            <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: 'rgba(61, 37, 30, 0.45)' }}>
+                                <Text style={{ fontFamily: fonts.extrabold, fontSize: 13, color: palette.surface }}>
+                                    ₵{Number(order.total || 0).toFixed(0)} · {seatCount} {seatCount === 1 ? 'seat' : 'seats'}
                                 </Text>
                             </View>
-                        </LinearGradient>
-                        {/* The one place status is shown on the photo */}
-                        <View style={{ position: 'absolute', top: 14, left: 14, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9999, backgroundColor: 'rgba(251, 245, 242, 0.95)' }}>
-                            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: getStatusColor(displayStatus) }} />
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: getStatusColor(displayStatus) }}>{statusChipLabel}</Text>
+                        </View>
+
+                        {/* Bottom: when, the title, and who is hosting */}
+                        <View style={{ position: 'absolute', left: 16, right: 16, bottom: 14 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                {!!eventAt && isActive && timing.isFuture && (
+                                    <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999, backgroundColor: palette.accent }}>
+                                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, color: palette.surface }}>{countdownLabel(eventAt)}</Text>
+                                    </View>
+                                )}
+                                <Text style={{ fontFamily: fonts.extrabold, fontSize: 12.5, color: palette.surface }}>
+                                    {eventAt ? formatEventHero(eventAt) : `Ordered ${formatDate(order.created_at)}`}
+                                </Text>
+                            </View>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 19, lineHeight: 25, color: palette.surface, marginTop: 8 }} numberOfLines={2}>
+                                {firstItemTitle}{extraItemsCount > 0 ? ` +${extraItemsCount} more` : ''}
+                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
+                                <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: palette.surface, overflow: 'hidden', backgroundColor: 'rgba(194, 83, 39, 0.5)', alignItems: 'center', justifyContent: 'center' }}>
+                                    {cook?.kitchen_image_url || cook?.avatar_url ? (
+                                        <Image source={{ uri: cook.kitchen_image_url || cook.avatar_url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                                    ) : (
+                                        <KitchenPotIcon size={14} color={palette.surface} />
+                                    )}
+                                </View>
+                                <Text style={{ flexShrink: 1, fontFamily: fonts.extrabold, fontSize: 13, color: palette.surface }} numberOfLines={1}>Hosted by {hostName}</Text>
+                            </View>
                         </View>
                     </View>
                 </View>
@@ -366,14 +606,18 @@ export default function OrderDetailScreen() {
                     ) : (
                         <CardTitle
                             compact
-                            icon={Utensils}
-                            title="Dining journey"
+                            icon={CalendarCheck}
+                            title="Your booking"
                             right={
-                                <View style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9999, backgroundColor: PEACH }}>
-                                    <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: '#9C3F12' }}>{journeyDone} of {STATUS_STEPS.length} complete</Text>
+                                <View style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#E9F7EE' }}>
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: '#007A33' }}>{journeyDone} of {STATUS_STEPS.length} done</Text>
                                 </View>
                             }
                         />
+                    )}
+
+                    {!isCancelled && (
+                        <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39, 0.18)', marginBottom: 14 }} />
                     )}
 
                     {!isCancelled && (
@@ -413,40 +657,71 @@ export default function OrderDetailScreen() {
                                         }
                                     })();
 
+                                    // Collapsed: just the current step, in the original compact style. Expanded: the full timeline style.
+                                    const compact = !showAllSteps;
+                                    const size = compact ? 28 : STEP_CIRCLE;
+                                    // Right-hand note: a time we know, otherwise (expanded only) a short hint for what comes next
+                                    const isNext = !isCompleted && !isDone && !isCurrent && index === currentStepIndex + 1;
+                                    const rightNote = time || (compact ? null : isNext ? 'Up next' : index === STATUS_STEPS.length - 1 && !isDone && !isCurrent ? 'After the meal' : null);
+
                                     return (
-                                        <View key={step.key} style={{ flexDirection: 'row', gap: 12 }}>
+                                        <View key={step.key} style={{ flexDirection: 'row', gap: compact ? 12 : 14 }}>
                                             {/* circle + the line down to the next step */}
-                                            <View style={{ width: 30, alignItems: 'center' }}>
-                                                <View
-                                                    style={{
-                                                        width: 30,
-                                                        height: 30,
-                                                        borderRadius: 15,
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        backgroundColor: isDone ? palette.accent : isCurrent ? '#9C3F12' : '#F6E9E3',
-                                                        borderWidth: isCurrent || isDone ? 0 : 1,
-                                                        borderColor: 'rgba(194, 83, 39, 0.15)',
-                                                        ...(isCurrent ? { shadowColor: '#9C3F12', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 8, elevation: 4 } : {}),
-                                                    }}
-                                                >
-                                                    {isDone ? <Check size={15} color="#FFFFFF" strokeWidth={3} /> : <StepIcon size={15} color={isCurrent ? '#FFFFFF' : '#D9C3B9'} />}
-                                                </View>
-                                                {!isLast && <View style={{ flex: 1, minHeight: 10, width: 2, marginTop: 3, marginBottom: 3, borderRadius: 1, backgroundColor: isDone ? 'rgba(194, 83, 39, 0.6)' : '#E8D3C9' }} />}
+                                            <View style={{ width: size, alignItems: 'center' }}>
+                                                {(isCurrent || (compact && index === shownStepIndex)) && <PulseRing color={palette.accent} size={size} />}
+                                                {compact ? (
+                                                    <View
+                                                        style={{
+                                                            width: 28,
+                                                            height: 28,
+                                                            borderRadius: 14,
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            backgroundColor: isDone ? palette.accent : isCurrent ? '#9C3F12' : '#F6E9E3',
+                                                            borderWidth: isCurrent || isDone ? 0 : 1,
+                                                            borderColor: 'rgba(194, 83, 39, 0.15)',
+                                                            ...(isCurrent ? { shadowColor: '#9C3F12', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 8, elevation: 4 } : {}),
+                                                        }}
+                                                    >
+                                                        <Check size={13} color={isDone || isCurrent ? '#FFFFFF' : '#D9C3B9'} strokeWidth={3} />
+                                                    </View>
+                                                ) : (
+                                                    <View
+                                                        style={{
+                                                            width: STEP_CIRCLE,
+                                                            height: STEP_CIRCLE,
+                                                            borderRadius: STEP_CIRCLE / 2,
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            backgroundColor: isDone ? palette.accent : isCurrent ? palette.surface : 'rgba(194, 83, 39, 0.1)',
+                                                            borderWidth: isDone ? 0 : isCurrent ? 2 : 1,
+                                                            borderColor: isCurrent ? palette.accent : 'rgba(194, 83, 39, 0.25)',
+                                                        }}
+                                                    >
+                                                        {isDone ? (
+                                                            <Check size={15} color="#FFFFFF" strokeWidth={3} />
+                                                        ) : isCurrent ? (
+                                                            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: palette.accent }} />
+                                                        ) : (
+                                                            <StepIcon size={14} color={palette.ink} />
+                                                        )}
+                                                    </View>
+                                                )}
+                                                {!isLast && <View style={{ flex: 1, minHeight: 10, width: 2, marginTop: 3, marginBottom: 3, borderRadius: 1, backgroundColor: isDone ? 'rgba(194, 83, 39, 0.6)' : 'rgba(194, 83, 39, 0.22)' }} />}
                                             </View>
 
-                                            <View style={{ flex: 1, paddingBottom: isLast ? 0 : 16, minHeight: 30, justifyContent: 'center' }}>
+                                            <View style={{ flex: 1, paddingBottom: isLast ? 0 : compact ? 16 : 18, minHeight: size, justifyContent: 'center' }}>
                                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                                    <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: fonts.bold, fontSize: 14.5, color: isCurrent ? '#9C3F12' : isDone ? palette.ink : '#A88F85' }}>
+                                                    <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: fonts.bold, fontSize: compact ? 14.5 : 16, color: compact && isCurrent ? '#9C3F12' : palette.ink }}>
                                                         {label}
                                                     </Text>
-                                                    {isCurrent && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#9C3F12' }} />}
+                                                    {compact && isCurrent && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#9C3F12' }} />}
                                                     <View style={{ flex: 1 }} />
-                                                    {!!time && (
-                                                        <Text style={{ fontFamily: isCurrent ? fonts.bold : fonts.medium, fontSize: 12, color: isCurrent ? '#9C3F12' : isDone ? palette.muted : '#B8A39A' }}>{time}</Text>
+                                                    {!!rightNote && (
+                                                        <Text style={{ fontFamily: fonts.bold, fontSize: compact ? 12 : 12.5, color: compact && isCurrent ? '#9C3F12' : palette.ink }}>{rightNote}</Text>
                                                     )}
                                                 </View>
-                                                <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 17, color: isCurrent || isDone ? '#56423B' : '#B8A39A', marginTop: 2 }}>
+                                                <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 17, color: palette.ink, marginTop: 2 }}>
                                                     {description}
                                                 </Text>
                                             </View>
@@ -460,9 +735,9 @@ export default function OrderDetailScreen() {
                                 activeOpacity={0.7}
                                 accessibilityRole="button"
                                 accessibilityLabel={showAllSteps ? 'Hide steps' : 'Show all steps'}
-                                style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 4 }}
+                                style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(194, 83, 39, 0.14)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}
                             >
-                                <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.accent }}>{showAllSteps ? 'Hide steps' : 'Show all steps'}</Text>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.accent }}>{showAllSteps ? 'Hide steps' : 'Show all steps'}</Text>
                                 {showAllSteps ? <ChevronUp size={16} color={palette.accent} /> : <ChevronDown size={16} color={palette.accent} />}
                             </TouchableOpacity>
                         </>
@@ -479,95 +754,107 @@ export default function OrderDetailScreen() {
                     )}
                 </Card>
 
-                {/* Your host and where to go, together */}
+                {/* Where to go (the host's details now live in the hero card above) */}
                 {cook && (
                     <Card compact>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                            {cook.kitchen_image_url || cook.avatar_url ? (
-                                <Image source={{ uri: cook.kitchen_image_url || cook.avatar_url }} style={{ width: 56, height: 56, borderRadius: 28, borderWidth: 2, borderColor: 'rgba(194, 83, 39, 0.45)' }} />
-                            ) : (
-                                <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: PEACH, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'rgba(194, 83, 39, 0.45)' }}>
-                                    <ChefHat size={24} color={palette.accent} />
-                                </View>
-                            )}
-
-                            <View style={{ flex: 1 }}>
-                                <Text style={{ fontFamily: fonts.medium, fontSize: 10.5, letterSpacing: 1, color: palette.muted, textTransform: 'uppercase' }}>Your host</Text>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 }}>
-                                    <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: fonts.bold, fontSize: 16.5, color: palette.ink }}>
-                                        {cookKitchenName || cook.full_name || 'Home Host'}
-                                    </Text>
-                                    {cook.id_verified && <BadgeCheck size={16} color={JOURNEY_GREEN} accessibilityLabel="Verified host" />}
-                                </View>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-                                    <Star size={13} color="#C25327" fill="#C25327" />
-                                    <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.accent }}>{cook.rating ? Number(cook.rating).toFixed(1) : 'New'}</Text>
-                                    {Number(cook.served_count) >= 1 && (
-                                        <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: '#56423B' }}>• {cook.served_count}+ served</Text>
-                                    )}
-                                </View>
-                            </View>
-
-                            {/* Round actions: call (outlined) and message (filled) */}
-                            <View style={{ flexDirection: 'row', gap: 8 }}>
-                                {cook.phone && (
-                                    <TouchableOpacity
-                                        onPress={() => Linking.openURL(`tel:${cook.phone}`)}
-                                        activeOpacity={0.8}
-                                        accessibilityRole="button"
-                                        accessibilityLabel="Call host"
-                                        style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
-                                    >
-                                        <Phone size={18} color={palette.accent} />
-                                    </TouchableOpacity>
-                                )}
-                                <TouchableOpacity
-                                    onPress={handleMessageHost}
-                                    disabled={openingChat}
-                                    activeOpacity={0.85}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Message ${cookKitchenName || cook.full_name || 'host'}`}
-                                    style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center', opacity: openingChat ? 0.6 : 1 }}
-                                >
-                                    {openingChat ? <ActivityIndicator size="small" color="#FFFFFF" /> : <MessageCircle size={18} color="#FFFFFF" />}
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-
-                        {/* Where to go */}
+                        {/* Where to go: the address, how to arrive, and one tap to directions */}
                         {(cookLocation || cookLandmark) && (
-                            <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(194, 83, 39, 0.14)' }}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                                    <MapPin size={14} color={palette.accent} />
-                                    <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.accent }}>Where to go</Text>
+                            <View>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                    <View style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                                        <MapPin size={18} color={palette.surface} />
+                                    </View>
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.ink }}>Where to go</Text>
                                 </View>
-                                {cookLocation && (
-                                    <Text style={{ fontFamily: fonts.bold, fontSize: 15, lineHeight: 21, color: palette.ink }}>{cookLocation}</Text>
+                                <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39, 0.18)', marginTop: 14 }} />
+
+                                {!!cookLocation && (
+                                    <View style={{ marginTop: 14 }}>
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1, color: palette.ink }}>ADDRESS</Text>
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 18, lineHeight: 24, color: palette.ink, marginTop: 4 }}>{cookLocation}</Text>
+                                    </View>
                                 )}
-                                {cookLandmark && (
-                                    <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: palette.muted, fontStyle: 'italic', marginTop: 3 }}>📍 {cookLandmark}</Text>
+                                {!!cookLandmark && (
+                                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 8 }}>
+                                        <MapPin size={16} color={palette.accent} style={{ marginTop: 2 }} />
+                                        <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.ink }}>{cookLandmark}</Text>
+                                    </View>
                                 )}
-                                {isActive && order.status !== 'New' && (
-                                    <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: '#56423B', marginTop: 8 }}>
-                                        <Text style={{ fontFamily: fonts.bold, color: palette.ink }}>Arrival: </Text>
-                                        {timing.scheduled && !timing.comeNow
-                                            ? `Arrive a few minutes early on the day and say hello to ${hostName}. Can't find the door? Message them.`
-                                            : `Head to the address and say hello to ${hostName}. Can't find the door? Message them.`}
-                                    </Text>
+
+                                {isActive && (
+                                    <>
+                                        <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39, 0.14)', marginVertical: 16 }} />
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1, color: palette.ink }}>BEFORE YOU ARRIVE</Text>
+                                        <View style={{ marginTop: 10, gap: 10 }}>
+                                            {[
+                                                timing.scheduled && !timing.comeNow ? 'Arrive on time, a few minutes early is perfect' : 'Head to the address',
+                                            ].map((step, i) => (
+                                                <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+                                                    <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(194, 83, 39, 0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                                                        <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.accent }}>{i + 1}</Text>
+                                                    </View>
+                                                    <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 22, color: palette.ink, paddingTop: 2 }}>{step}</Text>
+                                                </View>
+                                            ))}
+                                            <TouchableOpacity onPress={handleMessageHost} disabled={openingChat} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Message the host about dietary needs" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+                                                <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(194, 83, 39, 0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                                                    <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.accent }}>2</Text>
+                                                </View>
+                                                <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 22, color: palette.ink, paddingTop: 2 }}>
+                                                    Any allergies or dietary needs? <Text style={{ fontFamily: fonts.bold, color: palette.accent }}>Tell {hostName} in chat</Text>
+                                                </Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity onPress={handleMessageHost} disabled={openingChat} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Message the host for directions" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+                                                <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(194, 83, 39, 0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                                                    <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: palette.accent }}>3</Text>
+                                                </View>
+                                                <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 14, lineHeight: 22, color: palette.ink, paddingTop: 2 }}>
+                                                    Need the gate or a landmark? <Text style={{ fontFamily: fonts.bold, color: palette.accent }}>Message your host</Text>
+                                                </Text>
+                                            </TouchableOpacity>
+                                        </View>
+                                    </>
                                 )}
                             </View>
+                        )}
+
+                        {!!eventAt && isActive && (
+                            <TouchableOpacity
+                                onPress={() => Linking.openURL(calendarUrl)}
+                                activeOpacity={0.9}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add to calendar"
+                                style={{ marginTop: 18, height: 52, borderRadius: 26, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                            >
+                                <Calendar size={18} color={palette.surface} />
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.surface }}>Add to calendar</Text>
+                            </TouchableOpacity>
                         )}
 
                         {cookLat && cookLng && (
                             <TouchableOpacity
-                                style={{ marginTop: 12, height: 46, borderRadius: 16, backgroundColor: FIELD_FILL, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.3)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                                 onPress={() => Linking.openURL(`https://maps.apple.com/?daddr=${cookLat},${cookLng}`)}
-                                activeOpacity={0.85}
+                                activeOpacity={0.9}
+                                accessibilityRole="button"
+                                accessibilityLabel="Get directions"
+                                style={{ marginTop: 18, height: 52, borderRadius: 26, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                             >
-                                <Navigation size={16} color={palette.accent} />
-                                <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>Directions</Text>
+                                <Navigation size={18} color={palette.surface} />
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.surface }}>Get directions</Text>
                             </TouchableOpacity>
                         )}
+
+                        <TouchableOpacity
+                            onPress={handleMessageHost}
+                            disabled={openingChat}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Message ${cookKitchenName || cook.full_name || 'host'}`}
+                            style={{ marginTop: 10, height: 50, borderRadius: 25, borderWidth: 1.5, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: openingChat ? 0.6 : 1 }}
+                        >
+                            {openingChat ? <ActivityIndicator size="small" color={palette.accent} /> : <MessageCircle size={18} color={palette.accent} />}
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.accent }}>Message host</Text>
+                        </TouchableOpacity>
                     </Card>
                 )}
 
@@ -594,14 +881,25 @@ export default function OrderDetailScreen() {
                     {Number(order.discount_amount) > 0 && (
                         <SummaryRow label={order.promo_code ? `Promo ${order.promo_code}` : 'Discount'} value={`-₵${Number(order.discount_amount).toFixed(2)}`} />
                     )}
-                    <SummaryRow label="Total" value={`₵${order.total?.toFixed(2)}`} big />
+                    <SummaryRow label="Total" value={order.payment_method === 'free' ? 'Free' : `₵${order.total?.toFixed(2)}`} big />
                     <SummaryRow label="Method" value={getPaymentLabel(order.payment_method)} />
                     <SummaryRow
                         label="Payment"
-                        value={order.payment_status === 'success' ? 'Paid ✓' : order.payment_status || 'Pending'}
-                        chip={order.payment_status === 'success'}
+                        value={order.payment_method === 'free' ? 'No payment needed' : order.payment_status === 'success' ? 'Paid ✓' : order.payment_status || 'Pending'}
+                        chip={order.payment_status === 'success' && order.payment_method !== 'free'}
                     />
                     <SummaryRow label="Reference" value={String(order.payment_reference || '-')} small last={!order.notes && !order.delivery_address} />
+
+                    <TouchableOpacity
+                        onPress={() => setReceiptOpen(true)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel="View receipt"
+                        style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: palette.accent }}
+                    >
+                        <Receipt size={16} color={palette.accent} />
+                        <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>View receipt</Text>
+                    </TouchableOpacity>
 
                     {(order.notes || order.delivery_address) && (
                         <Text style={{ fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: palette.muted, paddingTop: 10 }}>
@@ -611,17 +909,37 @@ export default function OrderDetailScreen() {
                     )}
                 </Card>
 
-                {/* House courtesy — while the booking is confirmed and upcoming */}
-                {isActive && order.status !== 'New' && (
-                    <View style={{ marginHorizontal: 20, marginTop: 16, borderRadius: 24, padding: 20, flexDirection: 'row', gap: 12, backgroundColor: 'rgba(194, 83, 39, 0.06)', borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.18)' }}>
-                        <Info size={18} color={palette.accent} style={{ marginTop: 2 }} />
+                {/* Passes: a short line about your pass; tap it to open the pass itself */}
+                <View style={{ marginHorizontal: 20, marginTop: 16 }}>
+                    <CardTitle compact icon={Ticket} title="Passes" />
+                    <TouchableOpacity
+                        onPress={() => setPassOpen(true)}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel="View your guest pass"
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20, backgroundColor: palette.surface, borderWidth: 1, borderColor: CARD_BORDER, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}
+                    >
                         <View style={{ flex: 1 }}>
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.ink }}>House courtesy</Text>
-                            <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, color: '#56423B', marginTop: 4 }}>
-                                You're a guest in your host's home. Arrive on time, mention any allergies early, and help keep the evening relaxed for everyone.
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Your guest pass</Text>
+                            <Text numberOfLines={1} style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, marginTop: 2 }}>
+                                {seatCount} {seatCount === 1 ? 'seat' : 'seats'}{eventAt ? ` · ${format(eventAt, 'EEE d MMM')} · ${format(eventAt, 'h:mm a')}` : ''}
                             </Text>
                         </View>
-                    </View>
+                        <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>View pass</Text>
+                        <ChevronRight size={18} color={palette.accent} />
+                    </TouchableOpacity>
+                </View>
+
+                {/* Cancellation policy: a one-line summary and a Read more link that opens the full policy */}
+                {!isCancelled && (
+                    <Card compact>
+                        <CardTitle compact icon={Info} title="Cancellation policy" />
+                        <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39, 0.18)', marginBottom: 12 }} />
+                        <Text style={{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 20, color: palette.ink }}>This reservation is non-refundable.</Text>
+                        <TouchableOpacity onPress={() => setPolicyOpen(true)} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Read more about the cancellation policy" style={{ alignSelf: 'flex-start', marginTop: 8 }}>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.ink, textDecorationLine: 'underline' }}>Read more</Text>
+                        </TouchableOpacity>
+                    </Card>
                 )}
 
                 {/* Leave a Review — only once the order is Completed */}
@@ -671,6 +989,77 @@ export default function OrderDetailScreen() {
                 <View style={{ height: 32 }} />
             </ScrollView>
             </View>
+
+            {/* Cancellation policy popup: slides up from the bottom, with a Close button */}
+            <Modal visible={policyOpen} transparent animationType="slide" onRequestClose={() => setPolicyOpen(false)}>
+                <View style={{ flex: 1, backgroundColor: 'rgba(61, 37, 30, 0.5)', justifyContent: 'flex-end' }}>
+                    <Pressable style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} onPress={() => setPolicyOpen(false)} accessibilityLabel="Close policy" />
+                    <View style={{ maxHeight: '85%', backgroundColor: palette.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden' }}>
+                        <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 26, paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.ink }}>Cancellation Policy</Text>
+                            <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39, 0.18)', marginVertical: 14 }} />
+                            {[
+                                ['Final sale', 'Because YenDidii hosts source fresh, local ingredients and curate intimate seating based on confirmed headcounts, all guest seat bookings are final and non-refundable.'],
+                                ['Host cancellations', 'If a host cancels or an event does not go ahead, guests are refunded.'],
+                                ['No-shows', 'Seats that are not used, and bookings you cancel yourself, are not refunded.'],
+                            ].map(([head, body]) => (
+                                <View key={head} style={{ marginBottom: 14 }}>
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.ink }}>{head}</Text>
+                                    <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: palette.ink, marginTop: 3 }}>{body}</Text>
+                                </View>
+                            ))}
+                            <TouchableOpacity onPress={() => WebBrowser.openBrowserAsync('https://yendidii.com/terms', { controlsColor: palette.accent, toolbarColor: palette.canvas })} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="link" accessibilityLabel="Read the full Terms of Service" style={{ alignSelf: 'flex-start', marginTop: 2, marginBottom: 8 }}>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent, textDecorationLine: 'underline' }}>Read the full Terms of Service</Text>
+                            </TouchableOpacity>
+                        </ScrollView>
+                        <View style={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: 28 }}>
+                            <TouchableOpacity onPress={() => setPolicyOpen(false)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Close" style={{ height: 52, borderRadius: 26, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.surface }}>Close</Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Full-screen pass: the same ticket, larger. A sheet on iPhone, so it can also be swiped down; Close buttons at the top and the bottom. */}
+            <Modal visible={passOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setPassOpen(false)}>
+                <View style={{ flex: 1, backgroundColor: palette.canvas }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 12 }}>
+                        <TouchableOpacity onPress={() => setPassOpen(false)} activeOpacity={0.8} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Close pass" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center' }}>
+                            <X size={20} color={palette.accent} />
+                        </TouchableOpacity>
+                        <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.ink }}>Guest pass</Text>
+                        <View style={{ width: 44 }} />
+                    </View>
+                    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+                        {passOpen && renderPass(true)}
+                        <TouchableOpacity onPress={() => setPassOpen(false)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Close" style={{ marginTop: 18, height: 50, borderRadius: 25, borderWidth: 1.5, borderColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.accent }}>Close</Text>
+                        </TouchableOpacity>
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* Digital receipt popup: the paper slip, with Close and Share along the top */}
+            <Modal visible={receiptOpen} transparent animationType="slide" onRequestClose={() => setReceiptOpen(false)}>
+                <View style={{ flex: 1, backgroundColor: 'rgba(61, 37, 30, 0.5)', justifyContent: 'flex-end' }}>
+                    <Pressable style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} onPress={() => setReceiptOpen(false)} accessibilityLabel="Close receipt" />
+                    <View style={{ height: '88%', backgroundColor: palette.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 18, paddingBottom: 12 }}>
+                            <TouchableOpacity onPress={() => setReceiptOpen(false)} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Close" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center' }}>
+                                <X size={20} color={palette.accent} />
+                            </TouchableOpacity>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.ink }}>Receipt</Text>
+                            <TouchableOpacity onPress={handleShareReceipt} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Share receipt" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center' }}>
+                                <Share2 size={19} color={palette.accent} />
+                            </TouchableOpacity>
+                        </View>
+                        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 48 }} showsVerticalScrollIndicator={false}>
+                            {receiptOpen && <PaperReceipt {...buildReceiptData()} />}
+                        </ScrollView>
+                    </View>
+                </View>
+            </Modal>
 
             <Modal visible={reviewModalVisible} transparent animationType="slide" onRequestClose={() => setReviewModalVisible(false)}>
                 <View style={{ flex: 1, backgroundColor: 'rgba(35, 25, 21, 0.45)', justifyContent: 'flex-end' }}>

@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { View, Text, Image, ScrollView, TouchableOpacity, Pressable, Switch, Alert, ActivityIndicator, Animated } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, Switch, Alert, ActivityIndicator, Animated, useWindowDimensions } from 'react-native';
+import { Image } from '@/components/AppImage';
 import ScreenHeader from '@/components/ScreenHeader';
-import { Clock, CalendarX, CheckCircle2, UtensilsCrossed } from 'lucide-react-native';
+import { Clock, CalendarX, CheckCircle2, UtensilsCrossed, ChevronRight } from 'lucide-react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { addDays, format } from 'date-fns';
@@ -9,9 +10,11 @@ import { supabase } from '@/lib/supabase';
 import { palette, type, fonts } from '@/constants/theme';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
 import { SESSION_SERVING_CAP } from '@/lib/schedule';
+import { FREE_RESERVATIONS } from '@/lib/launchMode';
 
 const SERVING_POOL = SESSION_SERVING_CAP;
-const DAYS_SHOWN = 14;
+const DAYS_SHOWN = 60;
+const PILL_STEP = 72; // a day pill is 62 wide with a 10 gap
 const SOLD_OUT_GREEN = '#006A3C';
 
 type PlannedDay = {
@@ -27,14 +30,27 @@ export default function KitchenSchedule() {
   const me = useCurrentUserId();
   const queryClient = useQueryClient();
 
-  // Today plus the next 13 days, so a host day booked for next week still shows up.
+  // Today plus the next 59 days, so a host day booked weeks ahead still shows up.
   const week = useMemo(() => {
     const today = new Date();
     return Array.from({ length: DAYS_SHOWN }, (_, i) => {
       const date = addDays(today, i);
-      return { key: dateKey(date), day: format(date, 'EEE'), date: format(date, 'd'), long: i === 0 ? 'Today' : format(date, 'EEE, MMM d') };
+      return { key: dateKey(date), day: format(date, 'EEE'), date: format(date, 'd'), month: format(date, 'MMMM'), year: format(date, 'yyyy'), long: i === 0 ? 'Today' : format(date, 'EEE, MMM d') };
     });
   }, []);
+
+  // Which days the strip is showing right now, so the month label above it can follow the scrolling.
+  const { width: screenWidth } = useWindowDimensions();
+  const [stripX, setStripX] = useState(0);
+  const firstVisible = Math.max(0, Math.min(week.length - 1, Math.floor(stripX / PILL_STEP)));
+  const lastVisible = Math.max(firstVisible, Math.min(week.length - 1, Math.floor((stripX + screenWidth - 20) / PILL_STEP)));
+  const monthLabel = (() => {
+    const a = week[firstVisible];
+    const b = week[lastVisible];
+    if (a.month === b.month && a.year === b.year) return `${a.month} ${a.year}`;
+    if (a.year === b.year) return `${a.month} – ${b.month} ${b.year}`;
+    return `${a.month} ${a.year} – ${b.month} ${b.year}`;
+  })();
 
   const { data: sessions = [], isLoading, refetch } = useQuery({
     queryKey: ['kitchen-schedule', me],
@@ -96,6 +112,20 @@ export default function KitchenSchedule() {
   const selectedKey = picked ?? firstPlannedKey ?? week[0].key;
   const selected = week.find(w => w.key === selectedKey) || week[0];
 
+  // The strip shows about five days at a time, so bring the selected day into view (otherwise it can sit off-screen and nothing looks highlighted).
+  const stripRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    const index = week.findIndex(w => w.key === selectedKey);
+    if (index < 0) return;
+    const timer = setTimeout(() => stripRef.current?.scrollTo({ x: Math.max(0, index * PILL_STEP - 20), animated: true }), 50);
+    return () => clearTimeout(timer);
+  }, [selectedKey, week]);
+
+  // All events lined up across the window except the one already shown in the card above.
+  const pageRef = useRef<ScrollView>(null);
+  const upcoming = week
+    .filter((w) => w.key !== selectedKey && plan[w.key]?.listing)
+    .map((w) => ({ key: w.key, l: plan[w.key].listing!, startTime: plan[w.key].startTime, when: w.long }));
 
   const day = plan[selectedKey];
   const listing = day?.listing;
@@ -178,10 +208,20 @@ export default function KitchenSchedule() {
         subtitle="Plan your host days and what you're serving"
       />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+      <ScrollView ref={pageRef} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
 
-        {/* Day selector: today and the next 13 days */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 40, paddingBottom: 14, gap: 10 }}>
+        {/* Month label: follows the strip as it crosses from one month into the next */}
+        <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, paddingHorizontal: 20, paddingTop: 28 }}>{monthLabel}</Text>
+
+        {/* Day selector: today and the next 59 days; a dot marks a day that has an event */}
+        <ScrollView
+          ref={stripRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={32}
+          onScroll={(e) => setStripX(e.nativeEvent.contentOffset.x)}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14, gap: 10 }}
+        >
           {week.map((item) => {
             const isSelected = item.key === selectedKey;
             const hasDish = !!plan[item.key]?.listing;
@@ -211,7 +251,7 @@ export default function KitchenSchedule() {
               <View style={{ flex: 1, paddingRight: 12 }}>
                 <Text style={{ ...type.card, color: palette.ink }}>Host Status · {selected.long}</Text>
                 <Text style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>
-                  {!day ? 'Kitchen closed on this day' : !listing ? 'Host day set, no event yet' : !accepting ? 'Paused, hidden from guests' : soldOut ? 'Fully booked, not taking new reservations' : sold > 0 ? `Accepting pre-orders · ${sold} booked` : 'Accepting pre-orders'}
+                  {!day ? 'Kitchen closed on this day' : !listing ? 'Host day set, no event yet' : !accepting ? 'Paused, hidden from guests' : soldOut ? 'Fully booked, not taking new reservations' : sold > 0 ? `${FREE_RESERVATIONS ? 'Accepting reservations' : 'Accepting pre-orders'} · ${sold} booked` : FREE_RESERVATIONS ? 'Accepting reservations' : 'Accepting pre-orders'}
                 </Text>
               </View>
               <Switch
@@ -251,7 +291,7 @@ export default function KitchenSchedule() {
                   )}
                   <View style={{ flex: 1 }}>
                     <Text numberOfLines={2} style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>{listing.title}</Text>
-                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent, marginTop: 4 }}>GH₵ {Number(listing.price).toFixed(2)}</Text>
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent, marginTop: 4 }}>{FREE_RESERVATIONS ? 'Free during launch' : `GH₵ ${Number(listing.price).toFixed(2)}`}</Text>
                   </View>
                 </View>
 
@@ -259,7 +299,7 @@ export default function KitchenSchedule() {
                 <View style={{ backgroundColor: palette.canvas, borderRadius: 14, padding: 14, marginTop: 16 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink }}>Serving Pool (Fixed)</Text>
-                    <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent }}>{sold} / {SERVING_POOL} Sold</Text>
+                    <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent }}>{sold} / {SERVING_POOL} {FREE_RESERVATIONS ? 'Reserved' : 'Sold'}</Text>
                   </View>
                   <View style={{ height: 8, backgroundColor: palette.skeleton, borderRadius: 4, marginTop: 10, overflow: 'hidden' }}>
                     <View style={{ height: '100%', width: `${percent}%`, borderRadius: 4, backgroundColor: soldOut ? SOLD_OUT_GREEN : palette.accent }} />
@@ -267,7 +307,7 @@ export default function KitchenSchedule() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
                     {soldOut && <CheckCircle2 size={14} color={SOLD_OUT_GREEN} />}
                     <Text style={{ ...type.meta, color: soldOut ? SOLD_OUT_GREEN : palette.muted }}>
-                      {soldOut ? 'Sold out completely' : `${remaining} portions remaining for pre-order`}
+                      {soldOut ? (FREE_RESERVATIONS ? 'All seats reserved' : 'Sold out completely') : FREE_RESERVATIONS ? `${remaining} ${remaining === 1 ? 'seat' : 'seats'} available` : `${remaining} portions remaining for pre-order`}
                     </Text>
                   </View>
                 </View>
@@ -296,7 +336,7 @@ export default function KitchenSchedule() {
                   {day ? `No event yet for ${selected.long}` : `No Event Scheduled for ${selected.long}`}
                 </Text>
                 <Text style={{ ...type.body, color: palette.muted, textAlign: 'center', marginTop: 6 }}>
-                  Create an event and pick this day as its host day to start taking pre-orders.
+                  Create an event and pick this day as its host day {FREE_RESERVATIONS ? 'to start taking reservations.' : 'to start taking pre-orders.'}
                 </Text>
                 <TouchableOpacity
                   onPress={goToPost}
@@ -306,6 +346,47 @@ export default function KitchenSchedule() {
                 >
                   <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.accent }}>Create an Event</Text>
                 </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Every other event lined up, so a host sees all of them at once instead of one day at a time */}
+            {upcoming.length > 0 && (
+              <View style={{ marginTop: 4 }}>
+                <Text style={{ ...type.micro, color: palette.accent, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>
+                  Upcoming events
+                </Text>
+                {upcoming.map(({ key, l, startTime, when }) => {
+                  const soldHere = Math.min(SERVING_POOL, Math.max(0, SERVING_POOL - (l.portions_available ?? SERVING_POOL)));
+                  const img = l.image ? l.image.split(',')[0].trim() : '';
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      onPress={() => { setPicked(key); pageRef.current?.scrollTo({ y: 0, animated: true }); }}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${l.title}, ${when}`}
+                      style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)', opacity: l.available === false ? 0.6 : 1 }}
+                    >
+                      {img ? (
+                        <Image source={{ uri: img }} style={{ width: 52, height: 52, borderRadius: 12, backgroundColor: palette.inkWash }} />
+                      ) : (
+                        <View style={{ width: 52, height: 52, borderRadius: 12, backgroundColor: palette.inkWash, alignItems: 'center', justifyContent: 'center' }}>
+                          <UtensilsCrossed size={20} color={palette.accent} />
+                        </View>
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <Text numberOfLines={1} style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>{l.title}</Text>
+                        <Text numberOfLines={1} style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>
+                          {when} · {format(new Date(`2000-01-01T${startTime}`), 'h:mm a')}
+                        </Text>
+                        <Text numberOfLines={1} style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.accent, marginTop: 2 }}>
+                          {l.available === false ? 'Paused' : `${soldHere} / ${SERVING_POOL} ${FREE_RESERVATIONS ? 'reserved' : 'sold'}`}
+                        </Text>
+                      </View>
+                      <ChevronRight size={18} color={palette.accent} />
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             )}
 
@@ -325,7 +406,7 @@ export default function KitchenSchedule() {
                   >
                     <View style={{ flex: 1 }}>
                       <Text numberOfLines={1} style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>{l.title}</Text>
-                      <Text style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>GH₵ {Number(l.price).toFixed(2)} · Tap to pick a host day</Text>
+                      <Text style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>{FREE_RESERVATIONS ? 'Free during launch' : `GH₵ ${Number(l.price).toFixed(2)}`} · Tap to pick a host day</Text>
                     </View>
                     <CalendarX size={18} color={palette.accent} />
                   </TouchableOpacity>

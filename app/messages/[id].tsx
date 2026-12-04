@@ -1,5 +1,7 @@
+import { tapLight } from '@/lib/haptics';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Image, FlatList, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator, Modal, Pressable, Alert } from 'react-native';
+import { View, Text, FlatList, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator, Modal, Pressable, Alert } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, Send, ShieldCheck, MoreVertical, Flag, Ban } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -150,7 +152,7 @@ export default function ConversationScreen() {
     setSheet(null);
     try {
       await reportUser({ me, reportedId: otherId, conversationId: id, reason });
-      Alert.alert('Report sent', `Thanks for letting us know. We'll review it. Do you also want to block ${other?.name || 'them'}?`, [
+      Alert.alert('Report sent', `Thanks for letting us know. We review every report within 24 hours. Do you also want to block ${other?.name || 'them'}?`, [
         { text: 'Not now', style: 'cancel' },
         { text: 'Block', style: 'destructive', onPress: async () => { try { await blockUser(me, otherId); refreshBlocks(); } catch {} } },
       ]);
@@ -161,18 +163,26 @@ export default function ConversationScreen() {
 
   const renderItem = ({ item, index }: { item: Message; index: number }) => {
     const mine = item.sender_id === me;
-    // Show the time when the next-older message is from someone else or more than 10 minutes earlier.
+    // Messages are newest first (the list is inverted). A "burst" is messages in a row from one person, less than 10 minutes apart.
+    const GAP = 10 * 60 * 1000;
     const older = messages[index + 1];
-    const showTime = !older || older.sender_id !== item.sender_id ||
-      new Date(item.created_at).getTime() - new Date(older.created_at).getTime() > 10 * 60 * 1000;
+    const newer = messages[index - 1];
+    const isFirstInGroup = !older || older.sender_id !== item.sender_id ||
+      new Date(item.created_at).getTime() - new Date(older.created_at).getTime() > GAP;
+    const isLastInGroup = !newer || newer.sender_id !== item.sender_id ||
+      new Date(newer.created_at).getTime() - new Date(item.created_at).getTime() > GAP;
+    // The speaker's side of a grouped bubble stays softly rounded (never square): 6 where it joins its neighbour, 4 at the tail.
+    const tail = isLastInGroup ? 4 : 6;
+    const joined = isFirstInGroup ? 18 : 6;
     return (
-      <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginTop: showTime ? 10 : 3 }}>
+      <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginTop: isFirstInGroup ? 12 : 4 }}>
         <View style={{
           maxWidth: '80%',
           backgroundColor: mine ? palette.accent : palette.surface,
           borderRadius: 18,
-          borderBottomRightRadius: mine ? 6 : 18,
-          borderBottomLeftRadius: mine ? 18 : 6,
+          ...(mine
+            ? { borderTopRightRadius: joined, borderBottomRightRadius: tail }
+            : { borderTopLeftRadius: joined, borderBottomLeftRadius: tail }),
           paddingHorizontal: 14,
           paddingVertical: 10,
         }}>
@@ -181,7 +191,8 @@ export default function ConversationScreen() {
         {item.was_masked && (
           <Text style={{ ...type.micro, color: palette.muted, marginTop: 3 }}>For safety and booking protection, contact details unlock after your booking is confirmed.</Text>
         )}
-        {showTime && !item.was_masked && (
+        {/* The time goes under the last bubble of a burst only */}
+        {isLastInGroup && !item.was_masked && (
           <Text style={{ ...type.micro, color: palette.muted, marginTop: 3 }}>{format(new Date(item.created_at), 'h:mm a')}</Text>
         )}
       </View>
@@ -189,7 +200,8 @@ export default function ConversationScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: palette.canvas }} edges={['top']}>
+    // The top safe area takes the header's colour, so the white header runs right up behind the clock and the island instead of looking cut off.
+    <SafeAreaView style={{ flex: 1, backgroundColor: palette.surface }} edges={['top']}>
       <View style={{ backgroundColor: palette.surface, paddingHorizontal: 24, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <ArrowLeft size={24} color={palette.ink} />
@@ -210,7 +222,7 @@ export default function ConversationScreen() {
           <Text numberOfLines={1} style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, flex: 1 }}>{other?.name || ' '}</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          onPress={() => setSheet('menu')}
+          onPress={() => { tapLight(); setSheet('menu'); }}
           accessibilityLabel="More options"
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           style={{ padding: 4 }}
@@ -219,6 +231,7 @@ export default function ConversationScreen() {
         </TouchableOpacity>
       </View>
 
+      <View style={{ flex: 1, backgroundColor: palette.canvas }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 24, paddingVertical: 8 }}>
         <ShieldCheck size={14} color={palette.muted} />
         <Text style={{ ...type.meta, color: palette.muted, flex: 1 }}>
@@ -339,6 +352,7 @@ export default function ConversationScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+      </View>
     </SafeAreaView>
   );
 }

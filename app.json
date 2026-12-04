@@ -11,11 +11,13 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "requireFullScreen": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "This app uses your location to show nearby cooks and delivery tracking.",
+        "NSLocationWhenInUseUsageDescription": "YenDidii uses your location to show gatherings and hosts near you and to sort them by distance.",
         "ITSAppUsesNonExemptEncryption": false
       },
-      "bundleIdentifier": "com.yendidii.app"
+      "bundleIdentifier": "com.yendidii.app",
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.yendidii.app",
@@ -36,6 +38,7 @@
       "expo-font",
       "expo-web-browser",
       "expo-video",
+      "expo-apple-authentication",
       [
         "expo-splash-screen",
         {
@@ -50,6 +53,13 @@
         {
           "icon": "./assets/images/icon.png",
           "color": "#BF592B"
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "YenDidii needs access to your photos so you can add a profile picture and photos of your gatherings."
         }
       ]
     ],

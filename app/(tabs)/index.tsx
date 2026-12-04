@@ -1,12 +1,14 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import * as Haptics from 'expo-haptics';
-import { View, Text, Image, ScrollView, TextInput, TouchableOpacity, Pressable, KeyboardAvoidingView, Platform, Animated, LayoutAnimation, RefreshControl, Dimensions, TouchableWithoutFeedback, Keyboard } from 'react-native';
+import { View, Text, ScrollView, TextInput, TouchableOpacity, Pressable, KeyboardAvoidingView, Platform, Animated, LayoutAnimation, InteractionManager, RefreshControl, Dimensions, TouchableWithoutFeedback, Keyboard } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Search, MapPin, Star, ChevronRight, X, LayoutDashboard, TrendingUp, Users as UsersIcon, Clock as ClockIcon, Plus, Flame, ChefHat, Heart, Leaf, Utensils, Soup, Fish, Cake, Apple, Sprout, Wheat, ShoppingBag, Check, MessageCircle, Calendar as CalendarIcon } from 'lucide-react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { useRouter, useNavigation, useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
+import { getLocalUser } from '@/lib/currentUser';
 import { useAppStore } from '@/lib/store';
 import { unreadMessageCount, fetchConversations, otherPersonId } from '@/lib/messaging';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
@@ -32,14 +34,17 @@ import { palette, type, fonts } from '@/constants/theme';
 import HeartButton from '@/components/HeartButton';
 import CartIcon from '@/components/CartIcon';
 import PeopleIcon from '@/components/PeopleIcon';
+import { fetchBlockedIds } from '@/lib/messaging';
+import { warmProfileScreen } from '@/lib/profileScreenData';
 import HostRow from '@/components/HostRow';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import EventCardStyle2 from '@/components/EventCardStyle2';
 import EventCardCompact from '@/components/EventCardCompact';
 import ShimmerBox from '@/components/ShimmerBox';
 import ShimmerImage from '@/components/ShimmerImage';
+import { CONTENT_W, IS_TABLET } from '@/lib/layout';
 
-const { width } = Dimensions.get('window');
+const width = CONTENT_W;
 
 // Review system isn't built yet — show the real average once reviews exist, a believable
 // placeholder in the meantime so cards don't look unfinished.
@@ -115,6 +120,10 @@ const CATEGORIES = [
   { id: '10', name: 'Vegetarian', icon: 'Sprout' }
 ];
 
+// Home sections that are switched off for now. Set to true to bring one back.
+const SHOW_BESPOKE_SECTION = false;  // "Exclusive & Bespoke" editorial cards
+const SHOW_PASSES_SECTION = false;  // "Exclusive YenDidii Passes" (Sarkodie at The O2, PJKEV flights, Detty December)
+
 // One line for the active-order banner. A booked gathering still ahead says when, not "ready".
 const getStatusText = (status: string, eventAt: Date | null = null) => {
   const shown = displayStatusFor(status, eventAt);
@@ -142,6 +151,12 @@ export default function HomeScreen() {
   const queryClient = useQueryClient();
   const currentUserId = useCurrentUserId();
   const { unreadCount: unreadNotifications } = useNotificationFeed();
+  // The bell wiggles while there's something new. Tapping it counts as having looked: it settles, and only wiggles again for a newer one.
+  const [bellSeenCount, setBellSeenCount] = useState(0);
+  useEffect(() => {
+    if (unreadNotifications < bellSeenCount) setBellSeenCount(unreadNotifications);
+  }, [unreadNotifications, bellSeenCount]);
+  const bellRinging = unreadNotifications > bellSeenCount;
   const { data: unreadChats = 0 } = useQuery({
     queryKey: ['unread-chats', currentUserId],
     queryFn: () => unreadMessageCount(currentUserId as string),
@@ -175,6 +190,7 @@ export default function HomeScreen() {
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [activeCategory, setActiveCategory] = useState('All');
+  const homeScrollRef = useRef<ScrollView>(null);
   const [refreshing, setRefreshing] = useState(false);
   // Banner is dismissed per order + status: a new status (Accepted, Cooking, Ready...) brings it back for a few seconds.
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
@@ -249,11 +265,18 @@ export default function HomeScreen() {
   // -- Data Fetching --
   const { data: userData, refetch: refetchUser } = useQuery({
     queryKey: ['user'],
-    queryFn: () => supabase.auth.getUser().then(r => r.data),
+    queryFn: () => getLocalUser().then((u) => ({ user: u })), // from the saved session: no network round trip before Home's other queries can start
     staleTime: 5 * 60 * 1000,
   });
   const user = userData?.user;
 
+
+  // Load the Profile page's data quietly once Home is up, so tapping the avatar opens it at once.
+  useEffect(() => {
+    if (!user?.id) return;
+    const task = InteractionManager.runAfterInteractions(() => warmProfileScreen());
+    return () => task.cancel();
+  }, [user?.id]);
 
   // Fetch profile for the name
   const { data: profileData, refetch: refetchProfile } = useQuery({
@@ -372,7 +395,7 @@ export default function HomeScreen() {
       }
 
       const { data, error } = await query
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: true })
         .limit(20);
 
       if (error) {
@@ -386,7 +409,17 @@ export default function HomeScreen() {
     gcTime: 10 * 60 * 1000,
   });
 
-  const featuredMealsMain = useMemo(() => featuredMeals || [], [featuredMeals]);
+  // Hosts the guest has blocked don't show up in the feed.
+  const { data: blockedHostIds = [] } = useQuery({
+    queryKey: ['blocked', user?.id],
+    queryFn: () => fetchBlockedIds(user!.id),
+    enabled: !!user && !isCookMode,
+    staleTime: 60 * 1000,
+  });
+  const featuredMealsMain = useMemo(
+    () => (featuredMeals || []).filter((m: any) => !blockedHostIds.includes(m.cook_id)),
+    [featuredMeals, blockedHostIds]
+  );
 
 
   // Fetch all available listings with cook profiles for thumbnails
@@ -407,9 +440,16 @@ export default function HomeScreen() {
   });
 
   // One entry per host with a live event, busiest hosts first. Real data only: no made-up review counts or badges.
+  // Only listings in the chosen category, so the host row below agrees with the cards above it.
+  const categoryListings = useMemo(() => {
+    if (activeCategory === 'All') return allListings as any[];
+    const wanted = activeCategory.toLowerCase();
+    return (allListings as any[]).filter((l) => String(l.category || '').toLowerCase().includes(wanted));
+  }, [allListings, activeCategory]);
+
   const discoverHosts = useMemo(() => {
     const byHost = new Map<string, any>();
-    for (const l of allListings as any[]) {
+    for (const l of categoryListings) {
       if (!l.cook_id) continue;
       const entry = byHost.get(l.cook_id) || {
         id: l.cook_id,
@@ -422,11 +462,13 @@ export default function HomeScreen() {
         cover: l.profiles?.kitchen_image_url ? { uri: l.profiles.kitchen_image_url } : getDishImage(l.title, l.image),
       };
       entry.events += 1;
-      if (!entry.specialty && l.category) entry.specialty = String(l.category).split(',')[0].trim();
+      // Under a category filter the row says that category (a listing can carry several), otherwise the host's first one
+      if (activeCategory !== 'All') entry.specialty = activeCategory;
+      else if (!entry.specialty && l.category) entry.specialty = String(l.category).split(',')[0].trim();
       byHost.set(l.cook_id, entry);
     }
     return Array.from(byHost.values()).sort((a, b) => b.events - a.events).slice(0, 10);
-  }, [allListings]);
+  }, [categoryListings, activeCategory]);
 
   // The user's actually-liked dishes — pulled from the full listings pool, not just the small featured slice,
   // so a liked item still shows here even if it isn't part of the current featured set.
@@ -697,6 +739,11 @@ export default function HomeScreen() {
                 <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 26, color: palette.ink, letterSpacing: -0.3 }}>Host {displayName}</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Pressable onPress={() => { setBellSeenCount(unreadNotifications); router.push('/notifications'); }} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }} accessibilityRole="button" accessibilityLabel={unreadNotifications > 0 ? `Notifications, ${unreadNotifications} unread` : 'Notifications'}>
+                  <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: palette.inkWash, alignItems: 'center', justifyContent: 'center' }}>
+                    <NotificationIcon size={24} count={unreadNotifications} ring={bellRinging} />
+                  </View>
+                </Pressable>
                 <Pressable onPress={() => router.push('/messages')} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }} accessibilityLabel="Messages">
                   <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: palette.inkWash, alignItems: 'center', justifyContent: 'center' }}>
                     <MessagesIcon size={24} count={unreadChats} />
@@ -873,7 +920,42 @@ export default function HomeScreen() {
             {/* My active Menu */}
             <View style={{ paddingHorizontal: 24, marginBottom: 20 }}>
               <SectionHeader title="Your Events" subtitle={eventsSubtitle} inset={false} actionLabel="Add Event" onActionPress={() => router.push(`/(tabs)/cook?new=${Date.now()}`)} extraBottom={4} />
-              {/* slides sideways so every event shows, not just the first; bleeds to the screen edges */}
+              {(!myMenu || myMenu.length === 0) ? (
+                <TouchableOpacity
+                  onPress={() => router.push(`/(tabs)/cook?new=${Date.now()}`)}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Create your first event"
+                  style={{ marginTop: 6, backgroundColor: '#F7EEE7', borderRadius: 20, padding: 20, borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(194, 83, 39,0.5)' }}
+                >
+                  <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 17, color: palette.ink }}>Create Your First Event</Text>
+                  <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 13, lineHeight: 19, color: palette.muted, marginTop: 6 }}>
+                    An event is a gathering at your table. Guests book a seat, and you set up three things:
+                  </Text>
+                  <View style={{ marginTop: 12, gap: 10 }}>
+                    {[
+                      { Icon: CalendarIcon, label: 'Date & time', hint: 'When guests should arrive' },
+                      { Icon: Utensils, label: 'Menu / dish', hint: 'What you are serving, with a photo' },
+                      { Icon: UsersIcon, label: 'Available seats', hint: 'How many guests you can host' },
+                    ].map(({ Icon, label, hint }) => (
+                      <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                        <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#FFF1EC', alignItems: 'center', justifyContent: 'center' }}>
+                          <Icon size={17} color={palette.accent} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13.5, color: palette.ink }}>{label}</Text>
+                          <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, color: palette.muted }}>{hint}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                  <View style={{ marginTop: 16, height: 48, borderRadius: 24, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                    <Plus size={18} color="#FFFFFF" />
+                    <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 15, color: '#FFFFFF' }}>Create Your First Event</Text>
+                  </View>
+                </TouchableOpacity>
+              ) : (
+              /* slides sideways so every event shows, not just the first; bleeds to the screen edges */
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -24 }} contentContainerStyle={{ paddingHorizontal: 24, paddingVertical: 6, gap: 12 }}>
                 {(myMenu || []).map((item: any) => (
                   <TouchableOpacity
@@ -882,7 +964,7 @@ export default function HomeScreen() {
                     onPress={() => router.push(`/listing/${item.id}`)}
                     activeOpacity={0.85}
                   >
-                    <Image source={getDishImage(item.title, item.image)} style={{ width: '100%', height: 120 }} resizeMode="cover" />
+                    <Image source={getDishImage(item.title, item.image)} style={{ width: '100%', height: 120 }} contentFit="cover" />
                     <View style={{ padding: 12 }}>
                       <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: palette.ink, marginBottom: 4 }} numberOfLines={2}>{item.title}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -892,29 +974,20 @@ export default function HomeScreen() {
                     </View>
                   </TouchableOpacity>
                 ))}
-                {(!myMenu || myMenu.length === 0) && (
+                {!!myMenu && myMenu.length > 0 && (
                   <TouchableOpacity
-                    style={{ width: 168, backgroundColor: '#F7EEE7', borderRadius: 20, overflow: 'hidden', shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.18, shadowRadius: 10, elevation: 2, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)', alignItems: 'center', justifyContent: 'center', minHeight: 160 }}
+                    style={{ width: 168, backgroundColor: '#F7EEE7', borderRadius: 20, borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(194, 83, 39,0.5)', alignItems: 'center', justifyContent: 'center', minHeight: 160 }}
                     onPress={() => router.push(`/(tabs)/cook?new=${Date.now()}`)}
-                    activeOpacity={0.85}
+                    activeOpacity={0.75}
                   >
-                    <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: '#DDC1B6', alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
-                      <Plus size={20} color={palette.ink} />
+                    <View style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, borderColor: '#DDC1B6', alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
+                      <Plus size={18} color={palette.ink} />
                     </View>
-                    <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12, color: palette.muted, textAlign: 'center' }}>Add your first{'\n'}event</Text>
+                    <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12, color: palette.muted, textAlign: 'center' }}>Add another{'\n'}event</Text>
                   </TouchableOpacity>
                 )}
-                <TouchableOpacity
-                  style={{ width: 168, backgroundColor: '#F7EEE7', borderRadius: 20, borderWidth: 2, borderStyle: 'dashed', borderColor: 'rgba(194, 83, 39,0.5)', alignItems: 'center', justifyContent: 'center', minHeight: 160 }}
-                  onPress={() => router.push(`/(tabs)/cook?new=${Date.now()}`)}
-                  activeOpacity={0.75}
-                >
-                  <View style={{ width: 36, height: 36, borderRadius: 18, borderWidth: 1.5, borderColor: '#DDC1B6', alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
-                    <Plus size={18} color={palette.ink} />
-                  </View>
-                  <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12, color: palette.muted, textAlign: 'center' }}>Add another{'\n'}event</Text>
-                </TouchableOpacity>
               </ScrollView>
+              )}
             </View>
 
             {sectionDivider}
@@ -1001,28 +1074,15 @@ export default function HomeScreen() {
 
           {/* Actions */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Pressable onPress={() => router.push('/notifications')} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }} accessibilityRole="button" accessibilityLabel={unreadNotifications > 0 ? `Notifications, ${unreadNotifications} unread` : 'Notifications'}>
+            <Pressable onPress={() => { setBellSeenCount(unreadNotifications); router.push('/notifications'); }} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }} accessibilityRole="button" accessibilityLabel={unreadNotifications > 0 ? `Notifications, ${unreadNotifications} unread` : 'Notifications'}>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: palette.inkWash, alignItems: 'center', justifyContent: 'center' }}>
-                <NotificationIcon size={24} count={unreadNotifications} />
+                <NotificationIcon size={24} count={unreadNotifications} ring={bellRinging} />
               </View>
             </Pressable>
-            <Pressable onPress={() => router.push('/messages')} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }} accessibilityRole="button" accessibilityLabel={unreadChats > 0 ? `Messages, ${unreadChats} unread` : 'Messages'}>
+            <Pressable onPress={() => router.push('/watchlist')} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }} accessibilityRole="button" accessibilityLabel="Watchlist">
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: palette.inkWash, alignItems: 'center', justifyContent: 'center' }}>
-                <MessagesIcon size={24} count={unreadChats} />
+                <Heart size={24} color={palette.inkSoft} strokeWidth={1.75} />
               </View>
-            </Pressable>
-            <Pressable onPress={() => router.push('/(tabs)/profile')} style={{ position: 'relative' }} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}>
-              {(profileData as any)?.avatar_url ? (
-                <Image
-                  source={{ uri: (profileData as any).avatar_url }}
-                  style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: palette.accent }}
-                />
-              ) : (
-                <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: palette.accent }}>
-                  <Text style={{ ...type.card, fontFamily: fonts.bold, color: 'white' }}>{displayName.charAt(0)}</Text>
-                </View>
-              )}
-              <View style={{ position: 'absolute', bottom: -1, right: -1, width: 10, height: 10, borderRadius: 5, backgroundColor: '#00A862', borderWidth: 2, borderColor: palette.canvas }} />
             </Pressable>
           </View>
         </View>
@@ -1032,14 +1092,14 @@ export default function HomeScreen() {
         {/* Search Bar: outside the scrolling area, so it stays in place while the page scrolls */}
         <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 }}>
             <Animated.View style={{ transform: [{ scale: searchScale }] }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: palette.surface, borderRadius: 20, borderWidth: 1.5, borderColor: searchFocused ? '#D9825C' : '#DDC1B6', paddingHorizontal: 14, height: 52, shadowOpacity: 0, elevation: 0 }}>
-                <Search size={18} color={palette.ink} />
-                <View style={{ flex: 1, height: 40 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: palette.surface, borderRadius: 20, borderWidth: 1.5, borderColor: searchFocused ? '#D9825C' : '#DDC1B6', paddingHorizontal: IS_TABLET ? 18 : 14, height: IS_TABLET ? 60 : 52, shadowOpacity: 0, elevation: 0 }}>
+                <Search size={IS_TABLET ? 21 : 18} color={palette.ink} />
+                <View style={{ flex: 1, height: IS_TABLET ? 48 : 40 }}>
                   {/* The placeholder is drawn here, not by the input: iOS positions its own placeholder separately from typed text,
                       so with this font it sat off-centre while typed text was centred. Same box and padding as the input's text. */}
                   {searchQuery.length === 0 && (
                     <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 3, left: 10, right: 0, justifyContent: 'center' }}>
-                      <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted }}>
+                      <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: IS_TABLET ? 13.5 : 12, color: palette.muted }}>
                         Search hosts, dishes, gatherings or locations...
                       </Text>
                     </View>
@@ -1053,16 +1113,16 @@ export default function HomeScreen() {
                     onBlur={handleSearchBlur}
                     // Plus Jakarta Sans sits about 1.7pt low in its line box at this size; paddingBottom 3 lifts the text by half of that
                     // padding (1.5pt), so lower-case text and capitals both read as centred between the icons.
-                    style={{ height: 40, paddingVertical: 0, paddingBottom: 3, paddingHorizontal: 10, fontFamily: fonts.regular, fontSize: 12, color: palette.ink }}
+                    style={{ height: IS_TABLET ? 48 : 40, paddingVertical: 0, paddingBottom: 3, paddingHorizontal: 10, fontFamily: fonts.regular, fontSize: IS_TABLET ? 13.5 : 12, color: palette.ink }}
                   />
                 </View>
                 {searchQuery.length > 0 ? (
                   <TouchableOpacity onPress={clearSearch} style={{ padding: 4 }}>
-                    <X size={16} color={palette.ink} />
+                    <X size={IS_TABLET ? 19 : 16} color={palette.ink} />
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity onPress={() => router.push('/address')} hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}>
-                    <MapPin size={18} color={palette.ink} />
+                    <MapPin size={IS_TABLET ? 21 : 18} color={palette.ink} />
                   </TouchableOpacity>
                 )}
               </View>
@@ -1071,17 +1131,18 @@ export default function HomeScreen() {
 
         {/* Category Chips: fixed under the search bar too */}
         <View style={{ paddingBottom: 8 }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 8, gap: 8 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 8, gap: IS_TABLET ? 10 : 8 }}>
             {CATEGORIES.map(cat => {
               const isActive = activeCategory === cat.name;
               return (
                 <TouchableOpacity
                   key={cat.id}
-                  onPress={() => { if (!isActive) tapSelect(); setActiveCategory(cat.name); }}
+                  onPress={() => { if (!isActive) tapSelect(); setActiveCategory(cat.name); homeScrollRef.current?.scrollTo({ y: 0, animated: false }); }}
                   activeOpacity={0.75}
                   hitSlop={{ top: 6, bottom: 6 }}
                   style={{
-                    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingTop: 6, paddingBottom: 5, borderRadius: 9999,
+                    // iPad: roomier pills; phone sizes unchanged
+                    flexDirection: 'row', alignItems: 'center', gap: IS_TABLET ? 6 : 4, paddingHorizontal: IS_TABLET ? 15 : 11, paddingTop: IS_TABLET ? 8 : 6, paddingBottom: IS_TABLET ? 7 : 5, borderRadius: 9999,
                     backgroundColor: isActive ? palette.accent : palette.surface,
                     borderWidth: 1.5, borderBottomWidth: 2.75,
                     borderColor: isActive ? palette.accent : '#DDC1B6',
@@ -1094,19 +1155,19 @@ export default function HomeScreen() {
                     if (IconComponent) {
                       // A darker copy a point lower sits behind the icon, so it looks slightly raised like the pill
                       return (
-                        <View style={{ width: 13, height: 13 }}>
+                        <View style={{ width: IS_TABLET ? 16 : 13, height: IS_TABLET ? 16 : 13 }}>
                           <View style={{ position: 'absolute', top: 1, left: 0 }}>
-                            <IconComponent size={12} color={isActive ? 'rgba(0, 0, 0, 0.16)' : 'rgba(140, 53, 18, 0.17)'} />
+                            <IconComponent size={IS_TABLET ? 15 : 12} color={isActive ? 'rgba(0, 0, 0, 0.16)' : 'rgba(140, 53, 18, 0.17)'} />
                           </View>
                           <View style={{ position: 'absolute', top: 0, left: 0 }}>
-                            <IconComponent size={12} color={isActive ? 'white' : palette.accent} />
+                            <IconComponent size={IS_TABLET ? 15 : 12} color={isActive ? 'white' : palette.accent} />
                           </View>
                         </View>
                       );
                     }
                     return null;
                   })()}
-                  <Text style={{ fontFamily: isActive ? 'PlusJakartaSans_600SemiBold' : 'PlusJakartaSans_500Medium', fontSize: 12.5, color: isActive ? 'white' : palette.muted }}>
+                  <Text style={{ fontFamily: isActive ? 'PlusJakartaSans_600SemiBold' : 'PlusJakartaSans_500Medium', fontSize: IS_TABLET ? 13.5 : 12.5, color: isActive ? 'white' : palette.muted }}>
                     {cat.name}
                   </Text>
                 </TouchableOpacity>
@@ -1118,6 +1179,7 @@ export default function HomeScreen() {
         </View>
 
         <ScrollView
+          ref={homeScrollRef}
           style={{ flex: 1 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -1138,7 +1200,7 @@ export default function HomeScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13, color: palette.ink }} numberOfLines={1}>
-                    {activeOrder.order_items?.[0]?.listings?.title || 'Your Order'}
+                    {activeOrder.order_items?.[0]?.listings?.title || 'Your Seats'}
                   </Text>
                   <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 12, color: palette.accent, marginTop: 1 }}>{getStatusText(activeOrder.status, earliestEventAt(activeOrder.order_items))}</Text>
                 </View>
@@ -1179,7 +1241,7 @@ export default function HomeScreen() {
                       style={{ backgroundColor: '#F7EEE7', borderRadius: 20, padding: 14, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 14, borderWidth: 1, borderColor: '#F2DFD7', shadowColor: palette.ink, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.11, shadowRadius: 10, elevation: 3 }}
                       onPress={() => router.push(`/listing/${item.id}`)}
                     >
-                      <Image source={{ uri: (item.image && item.image.includes(',') ? item.image.split(',')[0].trim() : item.image) || 'https://images.unsplash.com/photo-1604329760661-e71dc83f8f26?w=400' }} style={{ width: 72, height: 72, borderRadius: 14, backgroundColor: '#F2DFD7' }} resizeMode="cover" />
+                      <Image source={{ uri: (item.image && item.image.includes(',') ? item.image.split(',')[0].trim() : item.image) || 'https://images.unsplash.com/photo-1604329760661-e71dc83f8f26?w=400' }} style={{ width: 72, height: 72, borderRadius: 14, backgroundColor: '#F2DFD7' }} contentFit="cover" />
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 15, color: palette.ink, marginBottom: 4 }} numberOfLines={2}>{item.title}</Text>
                         <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, color: palette.muted }}>by {item.profiles?.full_name || 'Local Host'}</Text>
@@ -1204,7 +1266,7 @@ export default function HomeScreen() {
                   <SkeletonHeroCard />
                 </>
               ) : featuredMealsMain.length > 0 && (
-                <View>
+                <View style={IS_TABLET ? { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 4 } : undefined}>
                   {featuredMealsMain
                     .filter((m: any) => !(m.title || m.name || '').toLowerCase().includes('fufu'))
                     .slice(0, 2)
@@ -1219,6 +1281,16 @@ export default function HomeScreen() {
                       marginBottom={heroIndex === heroArr.length - 1 ? 34 : 36}
                     />
                   ))}
+                </View>
+              )}
+
+              {!isLoadingMeals && activeCategory !== 'All' && featuredMealsMain.length === 0 && (
+                <View style={{ alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 }}>
+                  <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.ink, textAlign: 'center' }}>No {activeCategory} gatherings yet</Text>
+                  <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.muted, textAlign: 'center', marginTop: 6 }}>Hosts are adding new ones all the time.</Text>
+                  <TouchableOpacity onPress={() => { setActiveCategory('All'); homeScrollRef.current?.scrollTo({ y: 0, animated: false }); }} activeOpacity={0.8} style={{ marginTop: 16, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 9999, backgroundColor: palette.accent }}>
+                    <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#FFFFFF' }}>Show all gatherings</Text>
+                  </TouchableOpacity>
                 </View>
               )}
 
@@ -1265,6 +1337,8 @@ export default function HomeScreen() {
                 </>
               )}
 
+              {SHOW_BESPOKE_SECTION && (
+                <>
               {/* FEATURED EDITORIAL CARDS */}
               <SectionHeader title="Exclusive & Bespoke" subtitle="Book top local hosts for private celebrations" />
               <ScrollView
@@ -1315,6 +1389,8 @@ export default function HomeScreen() {
                   onPress={() => router.push('/(tabs)/explore/map')}
                 />
               </ScrollView>
+                </>
+              )}
 
               {/* Two more big listing cards, the next events after the ones at the top of the feed */}
               {(() => {
@@ -1325,6 +1401,7 @@ export default function HomeScreen() {
                 return (
                   <>
                     <SectionHeader title="More Tables to Join" subtitle="Reserve a seat at one of these gatherings" extraBottom={8} />
+                    <View style={IS_TABLET ? { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 4 } : undefined}>
                     {moreBig.map((item: any, idx: number) => (
                       <EventCardStyle2
                         key={`more-big-${item.id}`}
@@ -1336,10 +1413,13 @@ export default function HomeScreen() {
                         marginBottom={idx === moreBig.length - 1 ? 28 : 36}
                       />
                     ))}
+                    </View>
                   </>
                 );
               })()}
 
+              {discoverHosts.length > 0 && (
+                <>
               {/* Popular Hosts Near You — one card per host with a live event */}
               <SectionHeader
                 title="Popular Hosts Near You"
@@ -1360,7 +1440,8 @@ export default function HomeScreen() {
                     <View
                       key={`host-card-${host.id}`}
                       style={{
-                        width: 144,
+                        // iPad: a bigger card (photo, avatar and button grow with it); phone stays 144.
+                        width: IS_TABLET ? 200 : 144,
                         shadowColor: palette.ink,
                         shadowOffset: { width: 0, height: 3 },
                         shadowOpacity: 0.26,
@@ -1381,23 +1462,23 @@ export default function HomeScreen() {
                         }}
                       >
                         {/* Mini cover photo */}
-                        <View style={{ height: 44, backgroundColor: '#F2DFD7' }}>
+                        <View style={{ height: IS_TABLET ? 64 : 44, backgroundColor: '#F2DFD7' }}>
                           <ShimmerImage source={host.cover} style={{ width: '100%', height: '100%' }} />
                           <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(61,37,30,0.15)' }} />
                         </View>
 
                         {/* Avatar overlapping the cover */}
-                        <View style={{ alignSelf: 'center', marginTop: -22 }}>
+                        <View style={{ alignSelf: 'center', marginTop: IS_TABLET ? -30 : -22 }}>
                           {host.avatarUrl ? (
-                            <Image source={{ uri: host.avatarUrl }} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 3, borderColor: palette.surface, backgroundColor: '#F2DFD7' }} />
+                            <Image source={{ uri: host.avatarUrl }} style={{ width: IS_TABLET ? 60 : 44, height: IS_TABLET ? 60 : 44, borderRadius: IS_TABLET ? 30 : 22, borderWidth: 3, borderColor: palette.surface, backgroundColor: '#F2DFD7' }} />
                           ) : (
-                            <View style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 3, borderColor: palette.surface, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                            <View style={{ width: IS_TABLET ? 60 : 44, height: IS_TABLET ? 60 : 44, borderRadius: IS_TABLET ? 30 : 22, borderWidth: 3, borderColor: palette.surface, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
                               <Text style={{ ...type.card, fontFamily: fonts.bold, color: 'white' }}>{host.name.charAt(0).toUpperCase()}</Text>
                             </View>
                           )}
                         </View>
 
-                        <View style={{ flex: 1, alignItems: 'center', paddingHorizontal: 10, paddingTop: 6, paddingBottom: 10 }}>
+                        <View style={{ flex: 1, alignItems: 'center', paddingHorizontal: IS_TABLET ? 14 : 10, paddingTop: IS_TABLET ? 8 : 6, paddingBottom: IS_TABLET ? 14 : 10 }}>
                           <Text style={{ ...type.cardTitleSmall, color: palette.ink, textAlign: 'center' }} numberOfLines={2}>{host.name}</Text>
 
                           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 2 }}>
@@ -1421,7 +1502,7 @@ export default function HomeScreen() {
                           </View>
 
                           <View style={{ flexGrow: 1 }} />
-                          <View style={{ alignSelf: 'stretch', marginTop: 8, paddingVertical: 6, borderRadius: 9999, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                          <View style={{ alignSelf: 'stretch', marginTop: IS_TABLET ? 12 : 8, paddingVertical: IS_TABLET ? 9 : 6, borderRadius: 9999, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                             <Text style={{ ...type.micro, fontFamily: fonts.bold, color: 'white' }}>Host Profile</Text>
                             <ChevronRight size={12} color="white" strokeWidth={2.5} />
                           </View>
@@ -1430,6 +1511,8 @@ export default function HomeScreen() {
                     </View>
                   ))}
                 </ScrollView>
+              )}
+                </>
               )}
 
               {/* Small cards slider: the events after the ones already shown above */}
@@ -1462,6 +1545,8 @@ export default function HomeScreen() {
                 );
               })()}
 
+              {SHOW_PASSES_SECTION && (
+                <>
               {/* Divider, then the VIP pass banner */}
               <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginHorizontal: 20, marginBottom: 8 }} />
 
@@ -1487,6 +1572,8 @@ export default function HomeScreen() {
                   />
                 ))}
               </ScrollView>
+                </>
+              )}
 
               {/* Liked Meals — only what the user has actually hearted */}
               {likedItems.length > 0 && (
@@ -1518,7 +1605,7 @@ export default function HomeScreen() {
                           <View style={{ alignItems: 'center', paddingTop: 14, paddingBottom: 10 }}>
                             <View style={{ position: 'relative' }}>
                               <View style={{ width: 108, height: 108, borderRadius: 54, overflow: 'hidden', borderWidth: 2.5, borderColor: palette.accent }}>
-                                <Image source={getDishImage(hItem.title || hItem.name, hItem.image)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                                <Image source={getDishImage(hItem.title || hItem.name, hItem.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                               </View>
                               <HeartButton saved={savedIds.includes(hItem.id)} onPress={() => toggleSaved(hItem.id)} size={22} iconSize={10} style={{ position: 'absolute', top: -2, right: -2 }} />
                               <AnimatedHeartOverlay visible={!!animatingLikes[hItem.id]} />
@@ -1558,7 +1645,7 @@ export default function HomeScreen() {
                           <View style={{ alignItems: 'center', paddingTop: 12, paddingBottom: 9 }}>
                             <View style={{ position: 'relative' }}>
                               <View style={{ width: 84, height: 84, borderRadius: 42, overflow: 'hidden', borderWidth: 2, borderColor: palette.accent }}>
-                                <Image source={getDishImage(hItem.title || hItem.name, hItem.image)} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                                <Image source={getDishImage(hItem.title || hItem.name, hItem.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                               </View>
                               <HeartButton saved={savedIds.includes(hItem.id)} onPress={() => toggleSaved(hItem.id)} size={20} iconSize={9} style={{ position: 'absolute', top: -2, right: -2 }} />
                               <AnimatedHeartOverlay visible={!!animatingLikes[hItem.id]} />

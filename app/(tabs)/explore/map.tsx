@@ -1,30 +1,21 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, ActivityIndicator, TextInput, Animated, PanResponder, Dimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, ActivityIndicator, Animated, PanResponder, Dimensions, Modal, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Star, ChevronRight, Navigation, MapPin, ChefHat, Search, X, Utensils, Wheat, Soup, Flame, Apple, Fish, Cake, Leaf, Sprout } from 'lucide-react-native';
+import { Star, ChevronRight, ChevronLeft, ChevronDown, Navigation, MapPin, ChefHat, Check, CalendarDays } from 'lucide-react-native';
 import MapView, { Marker, PROVIDER_DEFAULT, Region } from 'react-native-maps';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
+import { useCurrentCity } from '@/lib/useCurrentCity';
+import { tapLight, tapSelect } from '@/lib/haptics';
+import { parseEventAt, formatEventHero } from '@/lib/booking';
 import { supabase } from '@/lib/supabase';
 import * as Location from 'expo-location';
 import { palette, type, fonts } from '@/constants/theme';
+import { IS_TABLET } from '@/lib/layout';
 
-// Same curated category list used on Home, so search stays consistent across the app
-const CATEGORIES = [
-    { id: '1', name: 'All', icon: 'Utensils' },
-    { id: '2', name: 'Rice Dishes', icon: 'Wheat' },
-    { id: '4', name: 'Soups & Stews', icon: 'Soup' },
-    { id: '5', name: 'Grills & Kebabs', icon: 'Flame' },
-    { id: '6', name: 'Traditional Snacks', icon: 'Apple' },
-    { id: '7', name: 'Seafood', icon: 'Fish' },
-    { id: '8', name: 'Pastries', icon: 'Cake' },
-    { id: '9', name: 'Vegan', icon: 'Leaf' },
-    { id: '10', name: 'Vegetarian', icon: 'Sprout' },
-];
-
-const ICON_MAP: { [key: string]: React.ComponentType<any> } = {
-    Utensils, Wheat, Soup, Flame, Apple, Fish, Cake, Leaf, Sprout,
-};
+// iPad sizes for the "gatherings near you" rows; phones keep 78 and the theme's meta size.
+const ROW_PHOTO = IS_TABLET ? 104 : 78;
+const ROW_META = { fontSize: 13.5, lineHeight: 18 };
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -52,6 +43,8 @@ type CookMarker = {
         image: string | null;
         category: string | null;
         available: boolean;
+        order_deadline?: string | null;
+        portions_available?: number | null;
     }[];
 };
 
@@ -59,17 +52,22 @@ export default function ExploreMapScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const mapRef = useRef<MapView>(null);
+    // The area name in the pill, from the phone's location ("ACCRA, GH" -> "Accra"); "you" until it is known.
+    const { data: currentCity } = useCurrentCity();
+    const areaName = currentCity ? currentCity.split(',')[0].toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : 'you';
 
     // State
     const [selectedCook, setSelectedCook] = useState<CookMarker | null>(null);
-    const [selectedCategory, setSelectedCategory] = useState('All');
-    const [searchQuery, setSearchQuery] = useState('');
     const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+    // The search area: how far from you gatherings can be (null = any distance), picked from the pill at the top.
+    const [radiusKm, setRadiusKm] = useState<number | null>(null);
+    const [areaOpen, setAreaOpen] = useState(false);
+    const [mapReady, setMapReady] = useState(false);
 
     // Bottom sheet — peek (collapsed) and expanded snap points
-    const HEADER_SPACE = insets.top + 150;
     const PEEK_HEIGHT = 116;
-    const EXPANDED_HEIGHT = SCREEN_HEIGHT - HEADER_SPACE;
+    // Expanded, the drawer covers about 60% of the screen, so the pins in the top third stay visible and it never reaches the pill.
+    const EXPANDED_HEIGHT = Math.round(SCREEN_HEIGHT * 0.62);
     const sheetY = useRef(new Animated.Value(EXPANDED_HEIGHT - PEEK_HEIGHT)).current;
     const sheetYValue = useRef(EXPANDED_HEIGHT - PEEK_HEIGHT);
     const [sheetExpanded, setSheetExpanded] = useState(false);
@@ -154,7 +152,7 @@ export default function ExploreMapScreen() {
             const cookIds = profiles.map(p => p.id);
             const { data: listings, error: listingErr } = await supabase
                 .from('listings')
-                .select('id, cook_id, title, price, image, category, available')
+                .select('id, cook_id, title, price, image, category, available, order_deadline, portions_available')
                 .in('cook_id', cookIds)
                 .eq('available', true);
 
@@ -183,22 +181,31 @@ export default function ExploreMapScreen() {
         staleTime: 60 * 1000, // 1 minute
     });
 
-    // Filter cooks by category AND food/cook name search
+    // Gatherings on the map: all of them, or only those within the chosen distance of you. (Home has the search and the category pills.)
+    const kmBetween = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
     const filteredCooks = useMemo(() => {
-        let result = cooks;
-        if (selectedCategory !== 'All') {
-            const q = selectedCategory.toLowerCase();
-            result = result.filter(cook => cook.listings.some(l => (l.category || '').toLowerCase().includes(q)));
-        }
-        if (searchQuery.trim()) {
-            const q = searchQuery.trim().toLowerCase();
-            result = result.filter(cook =>
-                cook.name.toLowerCase().includes(q) ||
-                cook.listings.some(l => l.title.toLowerCase().includes(q))
-            );
-        }
-        return result;
-    }, [cooks, selectedCategory, searchQuery]);
+        // Only hosts with at least one open gathering get a pin, so every pin and card leads to a table you can book.
+        const bookable = cooks.filter((c) => c.listings.length > 0);
+        if (!radiusKm || !userLocation) return bookable;
+        return bookable.filter((c) => kmBetween(userLocation.latitude, userLocation.longitude, c.latitude, c.longitude) <= radiusKm);
+    }, [cooks, radiusKm, userLocation]);
+
+    // Frame the pins: when the map is ready and the gatherings (or the distance) change, zoom to fit them all, so the camera is never out at sea.
+    const pinKey = filteredCooks.map((c) => c.id).join(',');
+    useEffect(() => {
+        if (!mapReady || filteredCooks.length === 0) return;
+        mapRef.current?.fitToCoordinates(
+            filteredCooks.map((c) => ({ latitude: c.latitude, longitude: c.longitude })),
+            { edgePadding: { top: insets.top + 130, right: 50, bottom: PEEK_HEIGHT + 110, left: 50 }, animated: true }
+        );
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mapReady, pinKey]);
 
     // Calculate distance between two points (km)
     const getDistance = (lat1: number, lon1: number, lat2: number, lon2: number): string => {
@@ -327,6 +334,7 @@ export default function ExploreMapScreen() {
                 showsUserLocation
                 showsMyLocationButton={false}
                 onPress={() => setSelectedCook(null)}
+                onMapReady={() => setMapReady(true)}
             >
                 {markers}
             </MapView>
@@ -343,18 +351,21 @@ export default function ExploreMapScreen() {
                     zIndex: 50,
                 }}
             >
-                {/* Search pill */}
-                <View
+                {/* The search area: tap it to change how far from you the map looks */}
+                <TouchableOpacity
+                    onPress={() => { tapLight(); setAreaOpen(true); }}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel="Change the search area"
                     style={{
-                        marginHorizontal: 20,
-                        marginBottom: 12,
+                        alignSelf: 'center',
                         backgroundColor: palette.surface,
                         borderRadius: 9999,
                         flexDirection: 'row',
                         alignItems: 'center',
                         paddingHorizontal: 18,
-                        height: 56,
-                        gap: 10,
+                        height: 48,
+                        gap: 8,
                         shadowColor: palette.ink,
                         shadowOffset: { width: 0, height: 6 },
                         shadowOpacity: 0.22,
@@ -362,76 +373,43 @@ export default function ExploreMapScreen() {
                         elevation: 6,
                     }}
                 >
-                    <Search size={18} color={palette.accent} />
-                    <View style={{ flex: 1 }}>
-                        <TextInput
-                            value={searchQuery}
-                            onChangeText={(t) => { setSearchQuery(t); setSelectedCook(null); }}
-                            placeholder="Search dishes or hosts"
-                            placeholderTextColor={palette.muted}
-                            style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, padding: 0 }}
-                            returnKeyType="search"
-                        />
-                        <Text style={{ ...type.meta, fontFamily: fonts.regular, color: palette.muted, marginTop: 1 }}>
-                            {isLoading ? 'Loading gatherings…' : `${filteredCooks.length} gathering${filteredCooks.length !== 1 ? 's' : ''} near you`}
-                        </Text>
-                    </View>
-                    {searchQuery.length > 0 && (
-                        <TouchableOpacity onPress={() => { setSearchQuery(''); setSelectedCook(null); }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                            <X size={18} color={palette.muted} />
-                        </TouchableOpacity>
-                    )}
-                </View>
-
-                {/* Categories Filter */}
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 4, gap: 6 }}
-                >
-                    {CATEGORIES.map(category => {
-                        const isActive = selectedCategory === category.name;
-                        const IconComponent = ICON_MAP[category.icon];
-                        return (
-                        <TouchableOpacity
-                            key={category.id}
-                            onPress={() => {
-                                setSelectedCategory(category.name);
-                                setSelectedCook(null);
-                            }}
-                            activeOpacity={0.75}
-                            style={{
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 3,
-                                paddingHorizontal: 8,
-                                paddingVertical: 5,
-                                borderRadius: 9999,
-                                backgroundColor: isActive ? palette.accent : palette.surface,
-                                borderColor: isActive ? palette.accent : '#DDC1B6',
-                                borderWidth: 1.5,
-                                shadowColor: isActive ? palette.accent : palette.ink,
-                                shadowOffset: { width: 0, height: 2 },
-                                shadowOpacity: isActive ? 0.22 : 0.1,
-                                shadowRadius: isActive ? 6 : 4,
-                                elevation: isActive ? 3 : 2,
-                            }}
-                        >
-                            {IconComponent && <IconComponent size={10} color={isActive ? 'white' : palette.accent} />}
-                            <Text
-                                style={{
-                                    ...type.meta,
-                                    fontFamily: isActive ? fonts.semibold : fonts.medium,
-                                    color: isActive ? 'white' : palette.muted,
-                                }}
-                            >
-                                {category.name}
-                            </Text>
-                        </TouchableOpacity>
-                        );
-                    })}
-                </ScrollView>
+                    <MapPin size={18} color={palette.accent} />
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>
+                        {areaName === 'you' ? 'Near you' : areaName} · {radiusKm ? `Within ${radiusKm} km` : 'Any distance'}
+                    </Text>
+                    <ChevronDown size={18} color={palette.accent} />
+                </TouchableOpacity>
             </View>
+
+            {/* Search area picker: how far from you to look */}
+            <Modal visible={areaOpen} transparent animationType="slide" onRequestClose={() => setAreaOpen(false)}>
+                <View style={{ flex: 1, backgroundColor: 'rgba(61, 37, 30, 0.5)', justifyContent: 'flex-end' }}>
+                    <Pressable style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} onPress={() => setAreaOpen(false)} accessibilityLabel="Close" />
+                    <View style={{ backgroundColor: palette.canvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 32 }}>
+                        <Text style={{ fontFamily: fonts.bold, fontSize: 20, color: palette.ink }}>Search area</Text>
+                        <Text style={{ ...type.body, color: palette.bodyText, marginTop: 4 }}>
+                            {userLocation ? `How far from you in ${areaName === 'you' ? 'your area' : areaName} should the map look?` : 'Turn on location to search by distance from you.'}
+                        </Text>
+                        <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39, 0.18)', marginVertical: 14 }} />
+                        {([5, 10, 25, 50, null] as (number | null)[]).map((km) => {
+                            const active = radiusKm === km;
+                            return (
+                                <TouchableOpacity
+                                    key={String(km)}
+                                    onPress={() => { tapSelect(); setRadiusKm(km); setSelectedCook(null); setAreaOpen(false); }}
+                                    activeOpacity={0.8}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: active }}
+                                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 14 }}
+                                >
+                                    <Text style={{ fontFamily: active ? fonts.bold : fonts.semibold, fontSize: 16, color: palette.ink }}>{km ? `Within ${km} km` : 'Any distance'}</Text>
+                                    {active && <Check size={20} color={palette.accent} />}
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+                </View>
+            </Modal>
 
             {/* LOADING STATE */}
             {isLoading && (
@@ -515,13 +493,11 @@ export default function ExploreMapScreen() {
                         >
                             <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: '#E5D9D3', marginBottom: 4 }} />
                             {selectedCook ? (
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                    <Text style={{ ...type.cardTitleSmall, color: palette.ink }}>
-                                        {selectedCook.name}
-                                    </Text>
-                                    <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.accent }}>
-                                        · back to all gatherings
-                                    </Text>
+                                <View style={{ width: '100%', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 8, flexDirection: 'row' }}>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, paddingLeft: 6, paddingRight: 14, paddingVertical: 7, borderRadius: 9999, backgroundColor: 'rgba(194, 83, 39, 0.07)' }}>
+                                        <ChevronLeft size={16} color={palette.accent} strokeWidth={2.5} />
+                                        <Text style={{ ...type.body, fontFamily: fonts.extrabold, color: palette.ink }}>All gatherings</Text>
+                                    </View>
                                 </View>
                             ) : filteredCooks.length > 0 ? (
                                 <Text style={{ ...type.cardTitleSmall, color: palette.ink }}>
@@ -576,6 +552,21 @@ export default function ExploreMapScreen() {
                                         by {selectedCook.name}
                                     </Text>
 
+                                    {(() => {
+                                        const first = selectedCook.listings[0];
+                                        const when = parseEventAt(first?.order_deadline);
+                                        const seats = first?.portions_available;
+                                        if (!when && seats == null) return null;
+                                        return (
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                                                <CalendarDays size={14} color={palette.accent} />
+                                                <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.ink, flexShrink: 1 }}>
+                                                    {[when ? formatEventHero(when) : null, seats != null ? `${seats} seat${seats === 1 ? '' : 's'} left` : null].filter(Boolean).join(' · ')}
+                                                </Text>
+                                            </View>
+                                        );
+                                    })()}
+
                                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 }}>
                                         {userLocation && (
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -605,94 +596,95 @@ export default function ExploreMapScreen() {
                                         opacity: selectedCook.listings.length === 0 ? 0.5 : 1,
                                     }}
                                 >
-                                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: 'white' }}>View Food Listing</Text>
+                                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: 'white' }}>View Gathering & Menu</Text>
                                     <ChevronRight size={18} color="white" />
                                 </View>
                             </TouchableOpacity>
                         </ScrollView>
                     ) : (
-                    /* Scrollable cook cards */
-                    <ScrollView
-                        showsVerticalScrollIndicator={false}
-                        scrollEnabled={sheetExpanded}
-                        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 24 }}
-                    >
-                        {filteredCooks.map((cook) => {
-                            return (
-                                <TouchableOpacity
-                                    key={cook.id}
-                                    activeOpacity={0.85}
-                                    onPress={() => selectCook(cook)}
-                                    style={{
-                                        flexDirection: 'row',
-                                        gap: 14,
-                                        padding: 12,
-                                        marginBottom: 12,
-                                        borderRadius: 20,
-                                        backgroundColor: palette.surface,
-                                        borderWidth: 1.5,
-                                        borderColor: '#F2DFD7',
-                                    }}
-                                >
-                                    {cook.listings[0]?.image ? (
-                                        <Image
-                                            source={{ uri: (cook.listings[0].image.includes(',') ? cook.listings[0].image.split(',')[0].trim() : cook.listings[0].image) }}
-                                            style={{ width: 78, height: 78, borderRadius: 16, backgroundColor: '#F2DFD7' }}
-                                        />
-                                    ) : (
-                                        <View style={{ width: 78, height: 78, borderRadius: 16, backgroundColor: '#FFF1EC', alignItems: 'center', justifyContent: 'center' }}>
-                                            <ChefHat size={30} color={palette.accent} />
-                                        </View>
-                                    )}
-                                    <View style={{ flex: 1, justifyContent: 'center' }}>
-                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                                            <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, flex: 1 }} numberOfLines={1}>
-                                                {cook.name}
-                                            </Text>
-                                            {cook.rating && (
-                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                                                    <Star size={12} color={palette.accent} fill={palette.accent} />
-                                                    <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink }}>{cook.rating}</Text>
-                                                </View>
-                                            )}
-                                        </View>
-                                        <Text style={{ ...type.meta, fontFamily: fonts.regular, color: palette.muted, marginTop: 2 }} numberOfLines={1}>
-                                            {cook.listings.length > 0 ? cook.listings.map(l => l.title).slice(0, 2).join(', ') : 'New cook — menu coming soon'}
-                                        </Text>
-                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                                            {userLocation && (
-                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                                                    <Navigation size={11} color={palette.muted} />
-                                                    <Text style={{ ...type.micro, fontFamily: fonts.medium, color: palette.muted }}>
-                                                        {getDistance(userLocation.latitude, userLocation.longitude, cook.latitude, cook.longitude)}
-                                                    </Text>
-                                                </View>
-                                            )}
-                                            <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.accent }}>{getPriceRange(cook)}</Text>
-                                        </View>
-                                    </View>
+                        /* Scrollable cook cards */
+                        <ScrollView
+                            showsVerticalScrollIndicator={false}
+                            scrollEnabled={sheetExpanded}
+                            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: insets.bottom + 24 }}
+                        >
+                            {filteredCooks.map((cook) => {
+                                return (
                                     <TouchableOpacity
-                                        onPress={() => {
-                                            if (cook.listings.length > 0) router.push(`/listing/${cook.listings[0].id}`);
+                                        key={cook.id}
+                                        activeOpacity={0.85}
+                                        onPress={() => selectCook(cook)}
+                                        style={{
+                                            // iPad: a roomier row (bigger photo, padding, icons); phone sizes unchanged
+                                            flexDirection: 'row',
+                                            gap: IS_TABLET ? 18 : 14,
+                                            padding: IS_TABLET ? 16 : 12,
+                                            marginBottom: 12,
+                                            borderRadius: IS_TABLET ? 24 : 20,
+                                            backgroundColor: palette.surface,
+                                            borderWidth: 1.5,
+                                            borderColor: '#F2DFD7',
                                         }}
-                                        disabled={cook.listings.length === 0}
-                                        style={{ alignSelf: 'center' }}
-                                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                                     >
-                                        <ChevronRight size={20} color={palette.accent} />
+                                        {cook.listings[0]?.image ? (
+                                            <Image
+                                                source={{ uri: (cook.listings[0].image.includes(',') ? cook.listings[0].image.split(',')[0].trim() : cook.listings[0].image) }}
+                                                style={{ width: ROW_PHOTO, height: ROW_PHOTO, borderRadius: IS_TABLET ? 20 : 16, backgroundColor: '#F2DFD7' }}
+                                            />
+                                        ) : (
+                                            <View style={{ width: ROW_PHOTO, height: ROW_PHOTO, borderRadius: IS_TABLET ? 20 : 16, backgroundColor: '#FFF1EC', alignItems: 'center', justifyContent: 'center' }}>
+                                                <ChefHat size={IS_TABLET ? 38 : 30} color={palette.accent} />
+                                            </View>
+                                        )}
+                                        <View style={{ flex: 1, justifyContent: 'center' }}>
+                                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                                <Text style={{ ...type.card, ...(IS_TABLET ? { fontSize: 18, lineHeight: 24 } : null), fontFamily: fonts.bold, color: palette.ink, flex: 1 }} numberOfLines={1}>
+                                                    {cook.name}
+                                                </Text>
+                                                {cook.rating && (
+                                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                                                        <Star size={IS_TABLET ? 14 : 12} color={palette.accent} fill={palette.accent} />
+                                                        <Text style={{ ...type.meta, ...(IS_TABLET ? ROW_META : null), fontFamily: fonts.semibold, color: palette.ink }}>{cook.rating}</Text>
+                                                    </View>
+                                                )}
+                                            </View>
+                                            <Text style={{ ...type.meta, ...(IS_TABLET ? ROW_META : null), fontFamily: fonts.regular, color: palette.muted, marginTop: IS_TABLET ? 4 : 2 }} numberOfLines={1}>
+                                                {cook.listings.length > 0 ? cook.listings.map(l => l.title).slice(0, 2).join(', ') : 'New cook — menu coming soon'}
+                                            </Text>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: IS_TABLET ? 10 : 8, marginTop: IS_TABLET ? 8 : 6 }}>
+                                                {userLocation && (
+                                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                                                        <Navigation size={IS_TABLET ? 13 : 11} color={palette.muted} />
+                                                        <Text style={{ ...type.micro, ...(IS_TABLET ? { fontSize: 12.5, lineHeight: 16 } : null), fontFamily: fonts.medium, color: palette.muted }}>
+                                                            {getDistance(userLocation.latitude, userLocation.longitude, cook.latitude, cook.longitude)}
+                                                        </Text>
+                                                    </View>
+                                                )}
+                                                <Text style={{ ...type.meta, ...(IS_TABLET ? ROW_META : null), fontFamily: fonts.semibold, color: palette.accent }}>{getPriceRange(cook)}</Text>
+                                            </View>
+                                        </View>
+                                        <TouchableOpacity
+                                            onPress={() => {
+                                                if (cook.listings.length > 0) router.push(`/listing/${cook.listings[0].id}`);
+                                            }}
+                                            disabled={cook.listings.length === 0}
+                                            style={{ alignSelf: 'center' }}
+                                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                        >
+                                            <ChevronRight size={IS_TABLET ? 24 : 20} color={palette.accent} />
+                                        </TouchableOpacity>
                                     </TouchableOpacity>
-                                </TouchableOpacity>
-                            );
-                        })}
-                        {filteredCooks.length === 0 && (
-                            <View style={{ alignItems: 'center', paddingVertical: 24 }}>
-                                <MapPin size={28} color={palette.accent} />
-                                <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.muted, marginTop: 8 }}>
-                                    Try a different search or category
-                                </Text>
-                            </View>
-                        )}
-                    </ScrollView>
+                                );
+                            })}
+                            {filteredCooks.length === 0 && (
+                                <View style={{ alignItems: 'center', paddingVertical: 24 }}>
+                                    <MapPin size={28} color={palette.accent} />
+                                    <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.muted, marginTop: 8 }}>
+                                        Try a different search or category
+                                    </Text>
+                                </View>
+                            )}
+                        </ScrollView>
                     )}
                 </Animated.View>
             )}

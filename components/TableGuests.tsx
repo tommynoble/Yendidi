@@ -1,10 +1,13 @@
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { Smile } from 'lucide-react-native';
 import { palette, type, fonts } from '@/constants/theme';
 
 export type TableGuest = {
     name: string;
+    /** profile photo; the initials show when there isn't one */
+    avatarUrl?: string | null;
     role?: string;
     /** circle background / initials colour, cycled when not given */
     bg?: string;
@@ -21,6 +24,8 @@ type TableGuestsProps = {
     onJoin?: () => void;
     /** set false when the title and counts are shown in a heading outside the card */
     showHeader?: boolean;
+    /** seats that are booked but not yet confirmed by the host, so the faces above don't have to add up to the claimed count */
+    awaitingSeats?: number;
 };
 
 const PALETTE = [
@@ -40,7 +45,7 @@ const initials = (name: string) =>
         .join('');
 
 // "Who's at the Table" card: seat counts, a row of guests, and a join prompt.
-export default function TableGuests({ guests, seatsClaimed, spacesWaiting, mood = 'Friendly crowd', onJoin, showHeader = true }: TableGuestsProps) {
+export default function TableGuests({ guests, seatsClaimed, spacesWaiting, mood = 'Friendly crowd', onJoin, showHeader = true, awaitingSeats = 0 }: TableGuestsProps) {
     return (
         <View style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 14 }}>
             {showHeader && (
@@ -60,13 +65,17 @@ export default function TableGuests({ guests, seatsClaimed, spacesWaiting, mood 
             </View>
             )}
 
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: showHeader ? 14 : 0 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: showHeader ? 14 : 0 }}>
                 {guests.map((g, i) => {
                     const colour = { bg: g.bg ?? PALETTE[i % PALETTE.length].bg, fg: g.fg ?? PALETTE[i % PALETTE.length].fg };
                     return (
-                        <View key={`${g.name}-${i}`} style={{ flex: 1, alignItems: 'center' }}>
-                            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colour.bg, alignItems: 'center', justifyContent: 'center' }}>
-                                <Text style={{ ...type.cardTitleSmall, color: colour.fg }}>{initials(g.name)}</Text>
+                        <View key={`${g.name}-${i}`} style={{ width: 84, alignItems: 'center' }}>
+                            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colour.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                                {g.avatarUrl ? (
+                                    <Image source={{ uri: g.avatarUrl }} style={{ width: '100%', height: '100%' }} />
+                                ) : (
+                                    <Text style={{ ...type.cardTitleSmall, color: colour.fg }}>{initials(g.name)}</Text>
+                                )}
                             </View>
                             <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink, marginTop: 6 }} numberOfLines={1}>{g.name}</Text>
                             {!!g.role && <Text style={{ ...type.micro, fontFamily: fonts.regular, color: palette.muted }} numberOfLines={1}>{g.role}</Text>}
@@ -75,12 +84,18 @@ export default function TableGuests({ guests, seatsClaimed, spacesWaiting, mood 
                 })}
             </View>
 
+            {awaitingSeats > 0 && (
+                <Text style={{ ...type.micro, fontFamily: fonts.medium, color: palette.bodyText, textAlign: 'center', marginTop: 12 }}>
+                    + {awaitingSeats} more seat{awaitingSeats === 1 ? '' : 's'} booked, awaiting host confirmation
+                </Text>
+            )}
+
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 14, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: palette.surface, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
-                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#715C00' }} />
-                    <Text style={{ ...type.micro, fontFamily: fonts.medium, color: palette.muted }} numberOfLines={1}>Next open seat is yours!</Text>
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: spacesWaiting > 0 ? '#715C00' : palette.accent }} />
+                    <Text style={{ ...type.micro, fontFamily: spacesWaiting > 0 ? fonts.medium : fonts.bold, color: spacesWaiting > 0 ? palette.muted : palette.ink }} numberOfLines={1}>{spacesWaiting > 0 ? 'Next open seat is yours!' : 'Every seat is taken'}</Text>
                 </View>
-                {onJoin ? (
+                {spacesWaiting === 0 ? null : onJoin ? (
                     <TouchableOpacity onPress={onJoin} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                         <Text style={{ ...type.micro, fontFamily: fonts.bold, color: '#944421' }}>Join fellowship</Text>
                     </TouchableOpacity>

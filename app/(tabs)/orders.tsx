@@ -1,8 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, Image, TouchableOpacity, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
-import { useRouter } from 'expo-router';
+import { getLocalUser } from '@/lib/currentUser';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Flame, Utensils, Check, X, CookingPot, User } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
@@ -12,6 +15,7 @@ import { openConversationWithGuest } from '@/lib/messaging';
 import { parseEventAt, bookingTiming, formatEventShort, formatEventHero, countdownLabel } from '@/lib/booking';
 import { format, formatDistanceToNow } from 'date-fns';
 import ScreenHeader from '@/components/ScreenHeader';
+import KitchenPotIcon from '@/components/KitchenPotIcon';
 
 // Types for our order structure
 type Order = {
@@ -48,6 +52,8 @@ type Order = {
     } | null;
 };
 
+const NO_ORDERS: Order[] = [];
+
 const NEXT_STATUS: Record<string, string> = {
     'Accepted': 'Cooking',
     'Cooking': 'Ready',
@@ -56,21 +62,21 @@ const NEXT_STATUS: Record<string, string> = {
 
 export default function OrdersScreen() {
     const router = useRouter();
-    const { isCookMode } = useAppStore();
+    const { isCookMode, cartItems } = useAppStore();
+    // Seats a guest reserved but hasn't paid for yet (they closed checkout, or left the listing page).
+    const waitingSeats = cartItems.reduce((n, i) => n + (i.quantity || 1), 0);
+    const waitingTotal = cartItems.reduce((sum, i) => sum + i.price * (i.quantity || 1), 0);
     const insets = useSafeAreaInsets();
-    const [loading, setLoading] = useState(true);
-    const [orders, setOrders] = useState<Order[]>([]);
-    const [activeTab, setActiveTab] = useState<string>(isCookMode ? 'pending' : 'active');
+    const queryClient = useQueryClient();
+    const [activeTab, setActiveTab] = useState<string>(isCookMode ? 'pending' : 'passes');
     const [refreshing, setRefreshing] = useState(false);
     const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-    const fetchOrders = async () => {
-        try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
-                setLoading(false);
-                return;
-            }
+    // Downloads the bookings. Run through react-query (useQuery below), so the tab opens instantly with the last list
+    // and refreshes quietly in the background, instead of a spinner and a full re-download on every visit.
+    const loadOrders = async (): Promise<Order[]> => {
+            const user = await getLocalUser();
+            if (!user) return [];
 
             if (isCookMode) {
                 // Cook mode: fetch orders where I'm the cook
@@ -95,7 +101,8 @@ export default function OrdersScreen() {
                         )
                     `)
                     .eq('cook_id', user.id)
-                    .order('created_at', { ascending: false });
+                    .order('created_at', { ascending: false })
+                    .limit(100);
 
                 if (error) throw error;
 
@@ -114,7 +121,7 @@ export default function OrdersScreen() {
                     eater: eaterMap[order.user_id] || null,
                 }));
 
-                setOrders(ordersWithEaters as any);
+                return ordersWithEaters as Order[];
             } else {
                 // Eater mode: fetch orders I placed
                 const { data, error } = await supabase
@@ -127,8 +134,10 @@ export default function OrdersScreen() {
                             listings (
                                 title,
                                 image,
+                                order_deadline,
                                 profiles (
                                     full_name,
+                                    kitchen_name,
                                     avatar_url,
                                     kitchen_image_url
                                 )
@@ -136,23 +145,47 @@ export default function OrdersScreen() {
                         )
                     `)
                     .eq('user_id', user.id)
-                    .order('created_at', { ascending: false });
+                    .order('created_at', { ascending: false })
+                    .limit(100);
 
                 if (error) throw error;
-                setOrders((data || []) as any);
+                return (data || []) as Order[];
             }
-        } catch (error) {
-            // silently fail
-        } finally {
-            setLoading(false);
-            setRefreshing(false);
-        }
     };
 
+    const { data: orders = NO_ORDERS, isLoading: loading, refetch } = useQuery({
+        queryKey: ['orders-tab', isCookMode ? 'cook' : 'guest'],
+        queryFn: loadOrders,
+        staleTime: 20 * 1000,
+    });
+    const fetchOrders = useCallback(async () => {
+        await refetch();
+        setRefreshing(false);
+    }, [refetch]);
+
+    // The tab stays mounted, so coming back to it refreshes the list if it has gone stale (the old list shows meanwhile, no spinner).
+    useFocusEffect(useCallback(() => {
+        queryClient.refetchQueries({ queryKey: ['orders-tab'], stale: true });
+    }, [queryClient]));
+
     useEffect(() => {
-        setActiveTab(isCookMode ? 'pending' : 'active');
-        fetchOrders();
+        setActiveTab(isCookMode ? 'pending' : 'passes');
     }, [isCookMode]);
+
+    // Smart default for hosts: when nothing is waiting for a decision but seats are confirmed, open on Confirmed (and move there
+    // right after the last pending request is accepted) so the prep cards are in front of them. A manual tap is never overridden.
+    const hostPendingCount = orders.filter(o => o.status === 'New').length;
+    const hostConfirmedCount = orders.filter(o => ['Accepted', 'Cooking', 'Ready'].includes(o.status)).length;
+    const lastHostPending = React.useRef<number | null>(null);
+    useEffect(() => {
+        if (!isCookMode || loading) return;
+        const prev = lastHostPending.current;
+        lastHostPending.current = hostPendingCount;
+        const justEmptied = prev === null || prev > 0;
+        if (justEmptied && hostPendingCount === 0 && hostConfirmedCount > 0) {
+            setActiveTab((tab) => (tab === 'pending' ? 'confirmed' : tab));
+        }
+    }, [isCookMode, loading, hostPendingCount, hostConfirmedCount]);
 
     // New bookings and status changes arrive live, so a host sees a request the moment a guest pays.
     useEffect(() => {
@@ -160,7 +193,7 @@ export default function OrdersScreen() {
         let timer: ReturnType<typeof setTimeout> | null = null;
         let channel: any = null;
         (async () => {
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getLocalUser();
             if (!user) return;
             channel = supabase
                 .channel(`cook-bookings:${Math.random().toString(36).slice(2)}`)
@@ -179,7 +212,7 @@ export default function OrdersScreen() {
     const onRefresh = useCallback(() => {
         setRefreshing(true);
         fetchOrders();
-    }, [isCookMode]);
+    }, [fetchOrders]);
 
     const updateOrderStatus = async (orderId: string, newStatus: string) => {
         setUpdatingId(orderId);
@@ -237,7 +270,8 @@ export default function OrdersScreen() {
     const filteredOrders = orders.filter(order => {
         if (activeTab === 'pending') return order.status === 'New';
         if (activeTab === 'confirmed') return ['Accepted', 'Cooking', 'Ready'].includes(order.status);
-        if (activeTab === 'active') return ['New', 'Accepted', 'Cooking', 'Ready'].includes(order.status);
+        if (activeTab === 'topay') return false; // unpaid seats live in the cart, not in the orders list
+        if (activeTab === 'passes') return ['New', 'Accepted', 'Cooking', 'Ready'].includes(order.status);
         return ['Completed', 'Cancelled'].includes(order.status);
     });
 
@@ -256,7 +290,7 @@ export default function OrdersScreen() {
     const getStatusIcon = (status: string) => {
         switch (status) {
             case 'New': return <Clock size={14} color="#1E40AF" />;
-            case 'Accepted': return <ChefHat size={14} color="#854D0E" />;
+            case 'Accepted': return <KitchenPotIcon size={15} color="#854D0E" />;
             case 'Cooking': return <Flame size={14} color="#9A3412" />;
             case 'Ready': return <Utensils size={14} color="#166534" />;
             case 'Completed': return <CheckCircle size={14} color="#374151" />;
@@ -327,7 +361,7 @@ export default function OrdersScreen() {
                         <Text numberOfLines={1} style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>{guestName}</Text>
                         <Text numberOfLines={1} style={{ ...type.meta, color: palette.inkSoft, marginTop: 2 }}>{seatLabel} • {whenLabel}</Text>
                     </View>
-                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>₵{Number(item.total).toFixed(2)}</Text>
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>{item.payment_method === 'free' ? 'Free' : `₵${Number(item.total).toFixed(2)}`}</Text>
                 </View>
 
                 {/* Event */}
@@ -343,7 +377,7 @@ export default function OrdersScreen() {
                     {item.payment_status === 'success' && (
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999, backgroundColor: '#F0FFF8', borderWidth: 1, borderColor: '#B2DFCC' }}>
                             <CheckCircle size={11} color="#006A3C" />
-                            <Text style={{ ...type.micro, color: '#006A3C' }}>Paid</Text>
+                            <Text style={{ ...type.micro, color: '#006A3C' }}>{item.payment_method === 'free' ? 'Free · no payment needed' : 'Paid'}</Text>
                         </View>
                     )}
                 </View>
@@ -442,9 +476,14 @@ export default function OrdersScreen() {
         return (
             <TouchableOpacity
                 className="bg-surface mx-6 mb-4 rounded-3xl p-4 active:scale-[0.98]"
-                style={{ shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.09, shadowRadius: 8, elevation: 2 }}
+                style={activeTab === 'passes'
+                    // Upcoming seats stand out: a warm orange edge and a deeper, softer lift than the history cards
+                    ? { borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.3)', shadowColor: palette.accent, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.18, shadowRadius: 14, elevation: 5 }
+                    : { shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.09, shadowRadius: 8, elevation: 2 }}
                 activeOpacity={0.9}
                 onPress={() => router.push(`/order/${item.id}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`View booking details for ${listing?.title || 'your booking'}`}
             >
                 {/* Header: Cook Info & Status */}
                 <View className="flex-row justify-between items-start mb-4">
@@ -460,7 +499,7 @@ export default function OrdersScreen() {
                         </View>
                         <View>
                             <Text className="font-bold text-text-main font-sans-bold text-base">{cook?.kitchen_name || cook?.full_name || 'Unknown Host'}</Text>
-                            <Text className="text-xs text-text-sub font-sans">{eventAt ? formatEventHero(eventAt) : formatDate(item.created_at)}</Text>
+                            <Text className="text-xs text-text-sub" style={{ fontFamily: 'PlusJakartaSans_600SemiBold' }}>{eventAt ? formatEventHero(eventAt) : formatDate(item.created_at)}</Text>
                         </View>
                     </View>
 
@@ -477,11 +516,14 @@ export default function OrdersScreen() {
 
                 {/* Items Summary */}
                 <View className="flex-row gap-4 mb-4">
-                    <View className="w-16 h-16 bg-gray-100 rounded-xl overflow-hidden">
-                        <Image source={getDishImage(listing?.title ?? '', listing?.image)} className="w-full h-full" resizeMode="cover" />
+                    {/* Outer view carries the shadow (it can't show on a view that clips its children); the inner one clips the photo and draws the thin outline */}
+                    <View style={{ width: 76, height: 76, borderRadius: 18, backgroundColor: palette.surface, shadowColor: palette.accent, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.28, shadowRadius: 8, elevation: 5 }}>
+                        <View className="bg-gray-100 overflow-hidden" style={{ width: 76, height: 76, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.4)' }}>
+                            <Image source={getDishImage(listing?.title ?? '', listing?.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                        </View>
                     </View>
                     <View className="flex-1 justify-center">
-                        <Text className="text-text-main font-medium font-sans-medium text-base h-auto" numberOfLines={2}>
+                        <Text className="text-text-main text-base h-auto" style={{ fontFamily: 'PlusJakartaSans_700Bold' }} numberOfLines={2}>
                             {listing?.title || 'Unknown Item'}
                         </Text>
                         {otherItemsCount > 0 && (
@@ -490,22 +532,19 @@ export default function OrdersScreen() {
                             </Text>
                         )}
                         <Text className="text-clay-primary font-bold font-sans-bold mt-1">
-                            ₵{item.total.toFixed(2)}
+                            {item.payment_method === 'free' ? 'Free' : `₵${item.total.toFixed(2)}`}
                         </Text>
                         {item.payment_status === 'success' && (
                             <View className="flex-row items-center gap-1 mt-1">
                                 <CheckCircle size={12} color="#9B8B84" />
-                                <Text className="text-[10px] font-bold font-sans-bold" style={{ color: '#9B8B84' }}>Paid</Text>
+                                <Text className="text-[10px] font-bold font-sans-bold" style={{ color: '#9B8B84' }}>{item.payment_method === 'free' ? 'No payment needed' : 'Paid'}</Text>
                             </View>
                         )}
                     </View>
-                    <View className="justify-center">
-                        <ChevronRight size={20} color="#A88F85" />
-                    </View>
                 </View>
 
-                {/* Footer / Actions - Only for Active */}
-                {activeTab === 'active' && (
+                {/* Footer / Actions - Only for paid passes that are still upcoming */}
+                {activeTab === 'passes' && (
                     <View className="mt-2 rounded-xl p-3 flex-row items-center gap-3" style={{ backgroundColor: 'rgba(250, 249, 246, 0.5)' }}>
                         {item.status === 'New' && (
                             <>
@@ -517,15 +556,15 @@ export default function OrdersScreen() {
                         )}
                         {confirmedForLater && (
                             <>
-                                <Check size={16} color="#007A33" />
-                                <Text className="text-kente-green text-xs font-bold font-sans-bold flex-1">
+                                <Check size={16} color={palette.accent} />
+                                <Text className="text-xs font-bold font-sans-bold flex-1" style={{ color: palette.ink }}>
                                     Confirmed • {formatEventShort(eventAt as Date)}
                                 </Text>
                             </>
                         )}
                         {!confirmedForLater && item.status === 'Accepted' && (
                             <>
-                                <ChefHat size={16} color="#854D0E" />
+                                <KitchenPotIcon size={18} color="#854D0E" />
                                 <Text className="text-yellow-700 text-xs font-bold font-sans-bold flex-1">
                                     Your host accepted your booking!
                                 </Text>
@@ -541,8 +580,8 @@ export default function OrdersScreen() {
                         )}
                         {!confirmedForLater && item.status === 'Ready' && (
                             <>
-                                <Utensils size={16} color="#007A33" />
-                                <Text className="text-kente-green text-xs font-bold font-sans-bold flex-1">
+                                <Utensils size={16} color={palette.accent} />
+                                <Text className="text-xs font-bold font-sans-bold flex-1" style={{ color: palette.ink }}>
                                     Your table is ready · Tap for directions
                                 </Text>
                             </>
@@ -554,6 +593,14 @@ export default function OrdersScreen() {
                         )}
                     </View>
                 )}
+
+                {/* A clear way in: the whole card opens the booking, and this row says so */}
+                <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(221, 193, 182, 0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: '#C25327' }}>View booking details</Text>
+                    <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                        <ChevronRight size={18} color="#FFFFFF" strokeWidth={2.75} />
+                    </View>
+                </View>
             </TouchableOpacity>
         );
     }, [updatingId, activeTab, router]);
@@ -561,11 +608,12 @@ export default function OrdersScreen() {
     const tabList = isCookMode
         ? [
             { key: 'pending', label: 'Pending', count: orders.filter(o => o.status === 'New').length },
-            { key: 'confirmed', label: 'Confirmed', count: 0 },
+            { key: 'confirmed', label: 'Confirmed', count: orders.filter(o => ['Accepted', 'Cooking', 'Ready'].includes(o.status)).length },
             { key: 'history', label: 'History', count: 0 },
         ]
         : [
-            { key: 'active', label: 'Active', count: 0 },
+            { key: 'topay', label: 'To pay', count: waitingSeats },
+            { key: 'passes', label: 'Upcoming', count: 0 },
             { key: 'history', label: 'History', count: 0 },
         ];
 
@@ -574,8 +622,8 @@ export default function OrdersScreen() {
             <View className="flex-1 bg-warm-cream">
             {/* Header */}
             <ScreenHeader
-                title={isCookMode ? 'Guest Bookings' : 'Your Orders'}
-                subtitle={isCookMode ? 'Review guest bookings and manage seats' : 'Track your recent and past meals'}
+                title={isCookMode ? 'Guest Bookings' : 'Your Seats'}
+                subtitle={isCookMode ? 'Review guest bookings and manage seats' : 'Manage your seats at upcoming and past gatherings'}
             >
                 <View style={{ flexDirection: 'row', padding: 4, borderRadius: 14, backgroundColor: palette.canvas }}>
                     {tabList.map(t => {
@@ -612,19 +660,43 @@ export default function OrdersScreen() {
                     renderItem={isCookMode ? renderCookOrderItem : renderEaterOrderItem}
                     keyExtractor={(item) => item.id.toString()}
                     contentContainerStyle={{ paddingVertical: 20 }}
+                    ListHeaderComponent={!isCookMode && activeTab === 'topay' && waitingSeats > 0 ? (
+                        <TouchableOpacity
+                            onPress={() => router.push('/cart')}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Complete payment for ${waitingSeats} seat${waitingSeats === 1 ? '' : 's'}`}
+                            style={{ marginHorizontal: 20, marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: 'rgba(194, 83, 39, 0.08)', borderWidth: 1.5, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                        >
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>Complete your payment</Text>
+                                <Text style={{ ...type.body, color: palette.inkSoft, marginTop: 2 }} numberOfLines={1}>
+                                    {waitingSeats} seat{waitingSeats === 1 ? '' : 's'} waiting · GHS {waitingTotal.toFixed(2)}
+                                </Text>
+                            </View>
+                            <View style={{ backgroundColor: palette.accent, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 }}>
+                                <Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Pay now</Text>
+                            </View>
+                        </TouchableOpacity>
+                    ) : null}
                     initialNumToRender={10}
                     maxToRenderPerBatch={10}
                     windowSize={5}
                     removeClippedSubviews={true}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D65A31" colors={["#D65A31"]} />}
                     ListEmptyComponent={() => {
+                        if (activeTab === 'topay' && waitingSeats > 0) return null; // the payment card above is the content
                         const copy = isCookMode
                             ? activeTab === 'pending'
                                 ? { title: 'No pending bookings', text: 'New seat requests from guests for your upcoming events will appear here.', cta: 'View Upcoming Host Days' }
                                 : activeTab === 'confirmed'
                                     ? { title: 'No confirmed guests yet', text: 'Bookings you accept will be listed here until the event is done.' }
                                     : { title: 'No past bookings', text: 'Completed and declined bookings will show up here.' }
-                            : { title: `No ${activeTab} orders`, text: activeTab === 'active' ? 'Hungry? Explore local hosts and place your first order!' : "You haven't completed any orders yet.", cta: activeTab === 'active' ? 'Find Food' : undefined };
+                            : activeTab === 'topay'
+                                ? { title: 'Nothing to pay', text: 'Seats you reserve but haven\'t paid for yet will wait for you here.' }
+                                : activeTab === 'passes'
+                                    ? { title: 'No seats yet', text: 'Hungry? Explore local hosts and reserve your first seat!', cta: 'Find Food' }
+                                    : { title: 'No past seats', text: "Seats you've used or cancelled will show up here.", cta: undefined };
                         return (
                             <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 70, paddingHorizontal: 40 }}>
                                 <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
