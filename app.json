@@ -23,7 +23,7 @@
       "package": "com.yendidii.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#BC5631"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false
