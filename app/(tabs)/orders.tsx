@@ -6,7 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Flame, Utensils, Check, X, CookingPot, User } from 'lucide-react-native';
+import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Flame, Utensils, Check, X, CookingPot, User, Star } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
 import ProcessLoader from '@/components/ProcessLoader';
@@ -16,6 +16,8 @@ import { parseEventAt, bookingTiming, formatEventShort, formatEventHero, countdo
 import { format, formatDistanceToNow } from 'date-fns';
 import ScreenHeader from '@/components/ScreenHeader';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
+import ReviewReminderCard from '@/components/ReviewReminderCard';
+import { usePendingReviews } from '@/lib/usePendingReviews';
 
 // Types for our order structure
 type Order = {
@@ -33,6 +35,7 @@ type Order = {
         quantity: number;
         price_at_purchase?: number;
         listings: {
+            id?: string;
             title: string;
             image: string | null;
             order_deadline?: string | null;
@@ -88,6 +91,7 @@ export default function OrdersScreen() {
                             quantity,
                             price_at_purchase,
                             listings (
+                                id,
                                 title,
                                 image,
                                 order_deadline,
@@ -132,6 +136,7 @@ export default function OrdersScreen() {
                             quantity,
                             price_at_purchase,
                             listings (
+                                id,
                                 title,
                                 image,
                                 order_deadline,
@@ -152,6 +157,9 @@ export default function OrdersScreen() {
                 return (data || []) as Order[];
             }
     };
+
+    // Finished tables not reviewed yet: one "How was it?" card at a time, newest first
+    const { pending: pendingReviews, ratings: myRatings, dismiss: dismissReview } = usePendingReviews(!isCookMode);
 
     const { data: orders = NO_ORDERS, isLoading: loading, refetch } = useQuery({
         queryKey: ['orders-tab', isCookMode ? 'cook' : 'guest'],
@@ -248,6 +256,11 @@ export default function OrdersScreen() {
     const handleAdvance = (orderId: string, currentStatus: string, eventAt?: Date | null) => {
         const next = NEXT_STATUS[currentStatus];
         if (!next) return;
+
+        if (next === 'Completed' && eventAt && eventAt.getTime() > Date.now()) {
+            Alert.alert('Not yet', `This gathering is on ${formatEventShort(eventAt)}. You can complete the booking once it has started.`);
+            return;
+        }
 
         // A gathering that is still days away: "ready" would tell the guest to come now, so check first.
         const farOff = !!eventAt && !bookingTiming(eventAt).comeNow;
@@ -540,6 +553,15 @@ export default function OrdersScreen() {
                                 <Text className="text-[10px] font-bold font-sans-bold" style={{ color: '#9B8B84' }}>{item.payment_method === 'free' ? 'No payment needed' : 'Paid'}</Text>
                             </View>
                         )}
+                        {/* Already rated this event: say so, so nobody looks for a way to rate it again */}
+                        {item.status === 'Completed' && !!listing?.id && myRatings[String(listing.id)] !== undefined && (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 6 }}>
+                                <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink, marginRight: 4 }}>You rated</Text>
+                                {[1, 2, 3, 4, 5].map((n) => (
+                                    <Star key={n} size={12} color={palette.accent} fill={n <= myRatings[String(listing.id)] ? palette.accent : 'transparent'} />
+                                ))}
+                            </View>
+                        )}
                     </View>
                 </View>
 
@@ -603,7 +625,7 @@ export default function OrdersScreen() {
                 </View>
             </TouchableOpacity>
         );
-    }, [updatingId, activeTab, router]);
+    }, [updatingId, activeTab, router, myRatings]);
 
     const tabList = isCookMode
         ? [
@@ -614,7 +636,8 @@ export default function OrdersScreen() {
         : [
             { key: 'topay', label: 'To pay', count: waitingSeats },
             { key: 'passes', label: 'Upcoming', count: 0 },
-            { key: 'history', label: 'History', count: 0 },
+            // the number of finished tables waiting for a review, so the History tab says where the reminder is
+            { key: 'history', label: 'History', count: pendingReviews.length },
         ];
 
     return (
@@ -660,7 +683,17 @@ export default function OrdersScreen() {
                     renderItem={isCookMode ? renderCookOrderItem : renderEaterOrderItem}
                     keyExtractor={(item) => item.id.toString()}
                     contentContainerStyle={{ paddingVertical: 20 }}
-                    ListHeaderComponent={!isCookMode && activeTab === 'topay' && waitingSeats > 0 ? (
+                    ListHeaderComponent={isCookMode ? null : (
+                        <>
+                        {/* Finished tables live under History, so the "How was it?" reminder sits there too */}
+                        {activeTab === 'history' && pendingReviews.length > 0 && (
+                            <ReviewReminderCard
+                                item={pendingReviews[0]}
+                                more={pendingReviews.length - 1}
+                                onDismiss={() => dismissReview(pendingReviews[0].orderId)}
+                            />
+                        )}
+                        {activeTab === 'topay' && waitingSeats > 0 && (
                         <TouchableOpacity
                             onPress={() => router.push('/cart')}
                             activeOpacity={0.85}
@@ -678,7 +711,9 @@ export default function OrdersScreen() {
                                 <Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Pay now</Text>
                             </View>
                         </TouchableOpacity>
-                    ) : null}
+                        )}
+                        </>
+                    )}
                     initialNumToRender={10}
                     maxToRenderPerBatch={10}
                     windowSize={5}

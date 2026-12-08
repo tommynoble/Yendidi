@@ -279,8 +279,9 @@ function RescheduleHostDay({ session, otherSessions, listingId, bookedCount, onD
 export default function PostDishForm() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { edit_id: editParam, new: newParam } = useLocalSearchParams();
+  const { edit_id: editParam, new: newParam, copy_from: copyParam } = useLocalSearchParams();
   const edit_id = Array.isArray(editParam) ? editParam[0] : editParam;
+  const copyFrom = Array.isArray(copyParam) ? copyParam[0] : copyParam;
   // Changes every time "Create an Event" is tapped, so the form knows to start blank.
   const newToken = Array.isArray(newParam) ? newParam[0] : newParam;
 
@@ -501,7 +502,7 @@ export default function PostDishForm() {
       if (!user) return [];
       const { data } = await supabase
         .from('listings')
-        .select('id, title, description, price, category, prep_time_minutes, location_text, latitude, longitude, main_dish, starter, sides_dessert, drinks, atmosphere_tags, dietary_tags')
+        .select('id, title, description, price, category, prep_time_minutes, location_text, latitude, longitude, main_dish, starter, sides_dessert, drinks, atmosphere_tags, dietary_tags, image')
         .eq('cook_id', user.id)
         .order('created_at', { ascending: false })
         .limit(12);
@@ -548,8 +549,27 @@ export default function PostDishForm() {
     setShowMenuExtras(!!(e.starter || e.sides_dessert || e.drinks));
     setAtmosphereTags(e.atmosphere_tags || []);
     setDietaryTags(e.dietary_tags || []);
+    // Same photos as before; already-uploaded URLs are kept as they are on save, so nothing is uploaded again.
+    const imgList = e.image ? String(e.image).split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+    setImages(imgList);
+    setImagesBase64(new Array(imgList.length).fill(''));
     setShowPast(false);
   };
+
+  // "Host again" from a past event: start a NEW event filled in from that one. The host only picks a host day.
+  // The past event itself is never changed, so its bookings and reviews stay with it.
+  useEffect(() => {
+    if (!copyFrom || edit_id) return;
+    (async () => {
+      const { data } = await supabase
+        .from('listings')
+        .select('id, title, description, price, category, prep_time_minutes, location_text, latitude, longitude, main_dish, starter, sides_dessert, drinks, atmosphere_tags, dietary_tags, image')
+        .eq('id', copyFrom)
+        .single();
+      if (data) useAsStartingPoint(data);
+      router.setParams({ copy_from: undefined as any });
+    })();
+  }, [copyFrom, newToken]);
 
   // A new event defaults onto the soonest host day that has no dish yet.
   useEffect(() => {

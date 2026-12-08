@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabase';
 import * as Location from 'expo-location';
 import { palette, type, fonts } from '@/constants/theme';
 import { IS_TABLET } from '@/lib/layout';
+import { HOST_DAY_SELECT, forGuests } from '@/lib/eventTiming';
 
 // iPad sizes for the "gatherings near you" rows; phones keep 78 and the theme's meta size.
 const ROW_PHOTO = IS_TABLET ? 104 : 78;
@@ -217,7 +218,7 @@ export default function ExploreMapScreen() {
             const cookIds = profiles.map(p => p.id);
             const { data: listings, error: listingErr } = await supabase
                 .from('listings')
-                .select('id, cook_id, title, price, image, category, available, order_deadline, portions_available')
+                .select(`id, cook_id, title, price, image, category, available, order_deadline, portions_available, ${HOST_DAY_SELECT}`)
                 .in('cook_id', cookIds)
                 .eq('available', true);
 
@@ -227,7 +228,8 @@ export default function ExploreMapScreen() {
 
             // Merge listings into cook profiles
             const cookMarkers: CookMarker[] = profiles.map(profile => {
-                const cookListings = (listings || []).filter(l => l.cook_id === profile.id);
+                // Past events (their day is over) never put a host on the map.
+                const cookListings = forGuests((listings || []).filter(l => l.cook_id === profile.id));
                 return {
                     id: profile.id,
                     name: profile.full_name || 'Cook',

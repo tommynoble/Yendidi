@@ -1,12 +1,12 @@
 import { tapLight } from '@/lib/haptics';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, FlatList, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator, Modal, Pressable, Alert } from 'react-native';
+import { View, Text, FlatList, TextInput, TouchableOpacity, KeyboardAvoidingView, Keyboard, Platform, ActivityIndicator, Modal, Pressable, Alert } from 'react-native';
 import { Image } from '@/components/AppImage';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Send, ShieldCheck, MoreVertical, Flag, Ban } from 'lucide-react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { format } from 'date-fns';
+import { format, isSameDay, isToday, isYesterday, isThisYear } from 'date-fns';
 import { supabase } from '@/lib/supabase';
 import { palette, type, fonts } from '@/constants/theme';
 import {
@@ -17,18 +17,31 @@ import {
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
 
 const PAGE_SIZE = 50;
+// The messages of chats opened during this session, so going back into one shows them at once.
+const recentMessages = new Map<string, Message[]>();
 
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const me = useCurrentUserId();
-  const [messages, setMessages] = useState<Message[]>([]); // newest first, for the inverted list
+  const [messages, setMessages] = useState<Message[]>(() => (id && recentMessages.get(id)) || []); // newest first, for the inverted list
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [sheet, setSheet] = useState<null | 'menu' | 'report'>(null);
   const listRef = useRef<FlatList<Message>>(null);
+  const inboxCache = () => queryClient.getQueryData<{ conversations: Conversation[]; people: Record<string, any> }>(['conversations', me]);
+  useEffect(() => { if (id && messages.length) recentMessages.set(id, messages); }, [id, messages]);
+  // The keyboard lift is measured from where the chat starts on screen, so it needs the safe area and header above it.
+  const insets = useSafeAreaInsets();
+  const [headerH, setHeaderH] = useState(0);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   const { data: conversation, isLoading } = useQuery({
     queryKey: ['conversation', id],
@@ -38,6 +51,8 @@ export default function ConversationScreen() {
       return data as Conversation;
     },
     enabled: !!id,
+    // Opened from the inbox: the chat and the person are already loaded there, so the header shows straight away
+    initialData: () => inboxCache()?.conversations.find((c) => c.id === id),
   });
 
   const otherId = conversation && me ? otherPersonId(conversation, me) : null;
@@ -46,6 +61,10 @@ export default function ConversationScreen() {
     queryKey: ['conversation-person', otherId, iAmGuest],
     queryFn: () => fetchPeople([otherId as string], iAmGuest ? [otherId as string] : []),
     enabled: !!otherId,
+    initialData: () => {
+      const person = otherId ? inboxCache()?.people[otherId] : undefined;
+      return person && otherId ? { [otherId]: person } : undefined;
+    },
   });
   const other = otherId ? people?.[otherId] : undefined;
 
@@ -174,8 +193,20 @@ export default function ConversationScreen() {
     // The speaker's side of a grouped bubble stays softly rounded (never square): 6 where it joins its neighbour, 4 at the tail.
     const tail = isLastInGroup ? 4 : 6;
     const joined = isFirstInGroup ? 18 : 6;
+    // A day stamp above the first message of each day, so every message can be placed in time (useful when looking into a problem)
+    const when = new Date(item.created_at);
+    const newDay = !older || !isSameDay(when, new Date(older.created_at));
+    const dayLabel = isToday(when) ? 'Today' : isYesterday(when) ? 'Yesterday' : format(when, isThisYear(when) ? 'EEE, MMM d' : 'EEE, MMM d, yyyy');
     return (
-      <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginTop: isFirstInGroup ? 12 : 4 }}>
+      <View>
+      {newDay && (
+        <View style={{ alignItems: 'center', marginTop: 18, marginBottom: 2 }}>
+          <View style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 9999, backgroundColor: palette.surface }}>
+            <Text style={{ ...type.micro, fontFamily: fonts.bold, color: palette.muted }}>{dayLabel}</Text>
+          </View>
+        </View>
+      )}
+      <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginTop: isFirstInGroup || newDay ? 12 : 4 }}>
         <View style={{
           maxWidth: '80%',
           backgroundColor: mine ? palette.accent : palette.surface,
@@ -193,8 +224,9 @@ export default function ConversationScreen() {
         )}
         {/* The time goes under the last bubble of a burst only */}
         {isLastInGroup && !item.was_masked && (
-          <Text style={{ ...type.micro, color: palette.muted, marginTop: 3 }}>{format(new Date(item.created_at), 'h:mm a')}</Text>
+          <Text style={{ ...type.micro, color: palette.muted, marginTop: 3 }}>{format(when, 'h:mm a')}</Text>
         )}
+      </View>
       </View>
     );
   };
@@ -202,7 +234,7 @@ export default function ConversationScreen() {
   return (
     // The top safe area takes the header's colour, so the white header runs right up behind the clock and the island instead of looking cut off.
     <SafeAreaView style={{ flex: 1, backgroundColor: palette.surface }} edges={['top']}>
-      <View style={{ backgroundColor: palette.surface, paddingHorizontal: 24, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)} style={{ backgroundColor: palette.surface, paddingHorizontal: 24, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <ArrowLeft size={24} color={palette.ink} />
         </TouchableOpacity>
@@ -239,7 +271,7 @@ export default function ConversationScreen() {
         </Text>
       </View>
 
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top + headerH}>
         {isLoading ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <ActivityIndicator color={palette.accent} />
@@ -277,7 +309,7 @@ export default function ConversationScreen() {
             </View>
           </SafeAreaView>
         ) : (
-        <SafeAreaView edges={['bottom']} style={{ backgroundColor: palette.surface }}>
+        <SafeAreaView edges={keyboardOpen ? [] : ['bottom']} style={{ backgroundColor: palette.surface }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 16, paddingVertical: 10 }}>
             <TextInput
               value={draft}

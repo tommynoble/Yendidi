@@ -6,6 +6,7 @@ import { useAppStore } from '@/lib/store';
 import { ArrowLeft, MessageCircle } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { supabase } from '@/lib/supabase';
 import { palette, type, fonts } from '@/constants/theme';
@@ -19,10 +20,25 @@ export default function MessagesInbox({ showBack = true }: { showBack?: boolean 
   const me = useCurrentUserId();
   const { isCookMode } = useAppStore();
 
+  // The last inbox is kept on the phone, so it shows instantly on open while the fresh one loads behind it.
+  const snapshotKey = `yendidii_inbox_${me}`;
+  const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof fetchConversations>> | undefined>(undefined);
+  useEffect(() => {
+    if (!me) return;
+    AsyncStorage.getItem(snapshotKey).then((raw) => { if (raw) setSnapshot(JSON.parse(raw)); }).catch(() => {});
+  }, [me, snapshotKey]);
+
   const { data, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['conversations', me],
-    queryFn: () => fetchConversations(me as string),
+    queryFn: async () => {
+      const fresh = await fetchConversations(me as string);
+      AsyncStorage.setItem(snapshotKey, JSON.stringify(fresh)).catch(() => {});
+      return fresh;
+    },
     enabled: !!me,
+    placeholderData: snapshot,
+    staleTime: 30 * 1000, // new messages arrive live through the channel below
+    refetchOnWindowFocus: false,
   });
 
   // New messages and read markers arrive live, so the list reorders and unread dots update without a refresh.
@@ -102,6 +118,7 @@ export default function MessagesInbox({ showBack = true }: { showBack?: boolean 
   return (
     <View style={{ flex: 1, backgroundColor: palette.canvas }}>
       <ScreenHeader
+        flat
         title="Messages"
         subtitle={isCookMode ? 'Chat with your guests' : 'Your conversations with hosts'}
         left={showBack ? (

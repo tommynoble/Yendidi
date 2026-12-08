@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { palette, type } from '@/constants/theme';
@@ -11,10 +11,12 @@ import BusinessOverviewPanel from '@/components/BusinessOverviewPanel';
 export default function BusinessOverviewScreen() {
   const router = useRouter();
   const me = useCurrentUserId();
+  const insets = useSafeAreaInsets();
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: palette.canvas }} edges={['top']}>
-      <View style={{ backgroundColor: palette.surface, paddingHorizontal: 24, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+    <View style={{ flex: 1, backgroundColor: palette.canvas }}>
+      {/* The header's colour runs up behind the status bar, so there's no band of a different pink above it */}
+      <View style={{ backgroundColor: palette.surface, paddingHorizontal: 24, paddingTop: insets.top + 14, paddingBottom: 14, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
         <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Back">
           <ArrowLeft size={24} color={palette.ink} />
         </TouchableOpacity>
@@ -33,6 +35,6 @@ export default function BusinessOverviewScreen() {
           <BusinessOverviewPanel userId={me} />
         </ScrollView>
       )}
-    </SafeAreaView>
+    </View>
   );
 }

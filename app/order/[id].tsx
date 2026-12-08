@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Modal, TextInput, Animated, Easing, Pressable } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Modal, TextInput, Animated, Easing, Pressable, KeyboardAvoidingView, Platform } from 'react-native';
 import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -16,6 +16,8 @@ import PaperReceipt from '@/components/PaperReceipt';
 import * as WebBrowser from 'expo-web-browser';
 import { format } from 'date-fns';
 import { openConversationWithHost } from '@/lib/messaging';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { REVIEW_DRAFT_PREFIX } from '@/lib/usePendingReviews';
 import { earliestEventAt, bookingTiming, displayStatusFor, tableReadyNow, formatEventHero, formatEventTime, formatEventSentence, countdownLabel } from '@/lib/booking';
 
 const STATUS_STEPS = [
@@ -112,11 +114,14 @@ function CardTitle({ icon: Icon, title, right, compact }: { icon?: any; title: s
 
 export default function OrderDetailScreen() {
     const router = useRouter();
-    const { id } = useLocalSearchParams();
+    const { id, rate } = useLocalSearchParams<{ id: string; rate?: string }>();
     const queryClient = useQueryClient();
     const [reviewModalVisible, setReviewModalVisible] = useState(false);
+    // The review sheet has three steps: 1 = the stars, 2 = the public written review, 3 = an optional private note to the host
+    const [reviewStep, setReviewStep] = useState<1 | 2 | 3>(1);
     const [reviewRating, setReviewRating] = useState(0);
     const [reviewComment, setReviewComment] = useState('');
+    const [hostNote, setHostNote] = useState('');
     const [submittingReview, setSubmittingReview] = useState(false);
     const [openingChat, setOpeningChat] = useState(false);
     const [showAllSteps, setShowAllSteps] = useState(false);
@@ -172,21 +177,38 @@ export default function OrderDetailScreen() {
         enabled: !!id,
     });
 
+    // Your review of this event: one per event, so a review left on another booking of the same event counts too
+    const reviewListingId: string | undefined = order?.order_items?.[0]?.listings?.id;
     const { data: existingReview } = useQuery({
-        queryKey: ['order-review', id],
+        queryKey: ['order-review', id, reviewListingId],
         queryFn: async () => {
             const user = await getLocalUser();
             if (!user) return null;
+            const match = reviewListingId ? `order_id.eq.${id},listing_id.eq.${reviewListingId}` : `order_id.eq.${id}`;
             const { data } = await supabase
                 .from('reviews')
                 .select('*')
-                .eq('order_id', id as string)
                 .eq('user_id', user.id)
-                .maybeSingle();
-            return data;
+                .or(match)
+                .order('created_at', { ascending: true })
+                .limit(1);
+            return (data && data[0]) || null;
         },
-        enabled: !!id,
+        enabled: !!id && !!order,
     });
+
+    // Opened from the "How was it?" reminder on the Seats tab (?rate=N): show the review sheet with those stars picked,
+    // once, and only for a finished booking that has no review yet.
+    const rateHandled = useRef(false);
+    useEffect(() => {
+        if (rateHandled.current || !rate || !order || existingReview === undefined) return;
+        rateHandled.current = true;
+        const n = Math.min(5, Math.max(1, Number(rate) || 0));
+        if (order.status === 'Completed' && !existingReview && n > 0) {
+            setReviewRating(n);
+            setReviewModalVisible(true);
+        }
+    }, [rate, order, existingReview]);
 
     // The guest's name for the pass (the person who booked).
     const { data: guestName } = useQuery({
@@ -211,8 +233,30 @@ export default function OrderDetailScreen() {
         enabled: !!sessionId,
     });
 
+    // An unfinished review is kept on the phone (stars, words, note and step), so it picks up where it was left,
+    // even after closing the app or signing in again. It's deleted once the review is posted.
+    const draftKey = `${REVIEW_DRAFT_PREFIX}${id}`;
+    const draftLoaded = useRef(false);
+    useEffect(() => {
+        if (!id || draftLoaded.current) return;
+        draftLoaded.current = true;
+        AsyncStorage.getItem(draftKey).then((raw) => {
+            if (!raw) return;
+            const d = JSON.parse(raw);
+            if (d.rating) setReviewRating((r) => r || d.rating);
+            if (d.comment) setReviewComment(d.comment);
+            if (d.note) setHostNote(d.note);
+            if (d.step) setReviewStep(d.step);
+        }).catch(() => {});
+    }, [id, draftKey]);
+    useEffect(() => {
+        if (!id || !draftLoaded.current || existingReview) return;
+        if (!reviewRating && !reviewComment && !hostNote) return;
+        AsyncStorage.setItem(draftKey, JSON.stringify({ rating: reviewRating, comment: reviewComment, note: hostNote, step: reviewStep })).catch(() => {});
+    }, [id, draftKey, reviewRating, reviewComment, hostNote, reviewStep, existingReview]);
+
     const handleSubmitReview = async () => {
-        if (reviewRating === 0 || !order) return;
+        if (reviewRating === 0 || !order || submittingReview) return;
         setSubmittingReview(true);
         try {
             const user = await getLocalUser();
@@ -220,6 +264,21 @@ export default function OrderDetailScreen() {
             const cookId = order.order_items?.[0]?.listings?.profiles?.id;
             const listingId = order.order_items?.[0]?.listings?.id;
             if (!cookId) throw new Error('Could not find the cook for this order');
+
+            // One review per event: if one is already there (another booking of it, another phone, a double tap), stop here
+            const { count: already } = await supabase
+                .from('reviews')
+                .select('id', { count: 'exact', head: true })
+                .eq('user_id', user.id)
+                .or(listingId ? `order_id.eq.${order.id},listing_id.eq.${listingId}` : `order_id.eq.${order.id}`);
+            if ((already || 0) > 0) {
+                await AsyncStorage.removeItem(draftKey).catch(() => {});
+                setReviewModalVisible(false);
+                queryClient.invalidateQueries({ queryKey: ['order-review', id] });
+                queryClient.invalidateQueries({ queryKey: ['pending-reviews'] });
+                Alert.alert('Already rated', "You've already rated this event. Thank you!");
+                return;
+            }
 
             const { error } = await supabase.from('reviews').insert({
                 order_id: order.id,
@@ -229,10 +288,28 @@ export default function OrderDetailScreen() {
                 rating: reviewRating,
                 comment: reviewComment.trim() || null,
             });
-            if (error) throw error;
+            // 23505 = the database's one-review-per-booking rule caught a second one
+            if (error && error.code !== '23505') throw error;
 
+            // The private note goes to the host's messages once, together with the review. It never appears in public.
+            const note = hostNote.trim();
+            let noteFailed = false;
+            if (note && !error) {
+                try {
+                    const conversationId = await openConversationWithHost(cookId);
+                    const { error: msgError } = await supabase.from('messages').insert({ conversation_id: conversationId, sender_id: user.id, body: note.slice(0, 2000) });
+                    if (msgError) noteFailed = true;
+                } catch {
+                    noteFailed = true;
+                }
+            }
+
+            await AsyncStorage.removeItem(draftKey).catch(() => {});
             setReviewModalVisible(false);
             queryClient.invalidateQueries({ queryKey: ['order-review', id] });
+            // the Seats tab reminder and its dot go away
+            queryClient.invalidateQueries({ queryKey: ['pending-reviews'] });
+            if (noteFailed) Alert.alert('Review posted', "Your review is up, but the private note couldn't be sent. You can message the host from this booking.");
         } catch (e: any) {
             Alert.alert('Error', e.message || 'Could not submit your review');
         } finally {
@@ -284,6 +361,11 @@ export default function OrderDetailScreen() {
 
     const formatClock = (dateStr: string) =>
         new Date(dateStr).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+    // A time on its own only makes sense for today; anything older also says the day ("2 Nov, 12:54 AM")
+    const formatWhen = (dateStr: string) => {
+        const d = new Date(dateStr);
+        return d.toDateString() === new Date().toDateString() ? formatClock(dateStr) : `${format(d, 'd MMM')}, ${formatClock(dateStr)}`;
+    };
 
     const handleCancelOrder = () => {
         if (!order || order.status === 'Cancelled' || order.status === 'Completed') return;
@@ -405,10 +487,10 @@ export default function OrderDetailScreen() {
     const renderPass = (large: boolean) => (
             <View style={{ borderRadius: 24, overflow: 'hidden', backgroundColor: palette.surface, borderWidth: 1, borderColor: CARD_BORDER, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}>
                 {/* Header */}
-                <View style={{ backgroundColor: palette.accent, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 20 }}>
+                <View style={{ backgroundColor: passVoid ? palette.muted : palette.accent, paddingHorizontal: 20, paddingTop: 18, paddingBottom: 20 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                         <Text style={{ fontFamily: fonts.extrabold, fontSize: 15, color: palette.surface }}>YenDidii</Text>
-                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, letterSpacing: 1.5, color: palette.surface }}>GUEST PASS</Text>
+                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, letterSpacing: 1.5, color: palette.surface }}>{passVoid ? `PASS ${passVoidLabel}` : 'GUEST PASS'}</Text>
                     </View>
                     <Text style={{ fontFamily: fonts.extrabold, fontSize: 24, lineHeight: 30, color: palette.surface, marginTop: 18 }} numberOfLines={3}>
                         {firstItemTitle}
@@ -462,14 +544,29 @@ export default function OrderDetailScreen() {
 
                 {/* Pass code: bars drawn from the booking code, with the code written underneath */}
                 <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20 }}>
-                    <View style={{ height: large ? 96 : 36, flexDirection: 'row', borderRadius: 8, overflow: 'hidden' }}>
-                        {passBars.map((bar, i) => (
-                            <View key={i} style={{ flex: bar.w, backgroundColor: bar.dark ? (large ? palette.ink : palette.inkSoft) : 'transparent' }} />
-                        ))}
+                    <View>
+                        <View style={{ height: large ? 96 : 36, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', opacity: passVoid ? 0.18 : 1 }}>
+                            {passBars.map((bar, i) => (
+                                <View key={i} style={{ flex: bar.w, backgroundColor: bar.dark ? (large ? palette.ink : palette.inkSoft) : 'transparent' }} />
+                            ))}
+                        </View>
+                        {/* Stamped across the code so it can't be used at the door */}
+                        {passVoid && (
+                            <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}>
+                                <View style={{ paddingHorizontal: 14, paddingVertical: 4, borderRadius: 8, borderWidth: 2.5, borderColor: palette.accent, transform: [{ rotate: '-6deg' }], backgroundColor: palette.surface }}>
+                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: large ? 22 : 14, letterSpacing: 3, color: palette.accent }}>{passVoidLabel}</Text>
+                                </View>
+                            </View>
+                        )}
                     </View>
                     <Text style={{ fontFamily: fonts.bold, fontSize: large ? 16 : 12, letterSpacing: 2, color: large ? palette.ink : palette.muted, textAlign: 'center', marginTop: 8 }}>{passCode}</Text>
 
-                    {!!eventAt && (
+                    {passVoid && (
+                        <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, textAlign: 'center', marginTop: 10 }}>
+                            {isCancelled ? 'This booking was cancelled, so the pass no longer works.' : 'This table is over, so the pass no longer works.'}
+                        </Text>
+                    )}
+                    {!!eventAt && !passVoid && (
                         <TouchableOpacity
                             onPress={() => Linking.openURL(calendarUrl)}
                             activeOpacity={0.85}
@@ -504,6 +601,10 @@ export default function OrderDetailScreen() {
     };
     const isCompleted = order.status === 'Completed';
     const isCancelled = order.status === 'Cancelled';
+    // A pass stops working once the table is over (completed, cancelled, or six hours after the start), so an old pass
+    // can't be shown at the door again.
+    const passVoid = isCancelled || isCompleted || (!!eventAt && eventAt.getTime() + 6 * 60 * 60 * 1000 < Date.now());
+    const passVoidLabel = isCancelled ? 'CANCELLED' : 'VOID';
 
     const firstItem = order.order_items?.[0];
     const firstItemTitle = firstItem?.listings?.title || 'Meal';
@@ -631,10 +732,13 @@ export default function OrderDetailScreen() {
                                     const StepIcon = step.icon;
                                     const dishTitle = firstItemTitle;
 
-                                    // Only times we actually know: when it was placed, when the order last changed, and the gathering time.
+                                    // Only times we actually know: when it was placed, when the current step started, and the gathering day.
+                                    // (A finished booking shows the gathering's date, not "last changed": linking a payout also changes a
+                                    // booking, which used to show a "completed" time hours before the dinner had even started.)
                                     let time: string | null = null;
-                                    if (index === 0) time = formatClock(order.created_at);
-                                    else if (isCurrent || (isCompleted && index === STATUS_STEPS.length - 1)) time = formatClock(order.updated_at || order.created_at);
+                                    if (index === 0) time = formatWhen(order.created_at);
+                                    else if (isCompleted && index === STATUS_STEPS.length - 1) time = eventAt ? format(eventAt, 'd MMM') : null;
+                                    else if (isCurrent) time = formatWhen(order.updated_at || order.created_at);
                                     else if (step.key === 'Ready' && !isDone && eventAt) time = formatEventTime(eventAt);
                                     else if (step.key === 'Ready' && !isDone && getEstimatedReady()) time = `Est. ${getEstimatedReady()}`;
 
@@ -649,11 +753,14 @@ export default function OrderDetailScreen() {
                                             case 'Accepted':
                                                 if (!(isDone || isCurrent)) return `Waiting for ${hostName} to confirm.`;
                                                 return eventAt ? `${hostName} confirmed your spot for ${formatEventSentence(eventAt)}.` : `${hostName} confirmed your booking.`;
-                                            case 'Cooking': return isDone || isCurrent ? `${hostName} is preparing ${dishTitle}.` : 'Your host will start preparing on the day.';
+                                            case 'Cooking':
+                                                if (isDone) return `${hostName} prepared ${dishTitle}.`;
+                                                return isCurrent ? `${hostName} is preparing ${dishTitle}.` : 'Your host will start preparing on the day.';
                                             case 'Ready':
-                                                if (isDone || isCurrent) return 'Your table is ready. Head over when you can.';
+                                                if (isDone) return eventAt ? `Your table was set for ${formatEventSentence(eventAt)}.` : 'Your table was set and waiting for you.';
+                                                if (isCurrent) return 'Your table is ready. Head over when you can.';
                                                 return eventAt ? `Head over on ${formatEventSentence(eventAt)}.` : "We'll let you know when your table is ready.";
-                                            default: return isDone || isCurrent ? `Thanks for dining with ${hostName}.` : 'Enjoy your meal, then leave a review.';
+                                            default: return isDone || isCurrent ? `You dined with ${hostName}. Thanks for coming!` : 'Enjoy your meal, then leave a review.';
                                         }
                                     })();
 
@@ -920,9 +1027,11 @@ export default function OrderDetailScreen() {
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20, backgroundColor: palette.surface, borderWidth: 1, borderColor: CARD_BORDER, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}
                     >
                         <View style={{ flex: 1 }}>
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Your guest pass</Text>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>{passVoid ? `Guest pass · ${isCancelled ? 'Cancelled' : 'Void'}` : 'Your guest pass'}</Text>
                             <Text numberOfLines={1} style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, marginTop: 2 }}>
-                                {seatCount} {seatCount === 1 ? 'seat' : 'seats'}{eventAt ? ` · ${format(eventAt, 'EEE d MMM')} · ${format(eventAt, 'h:mm a')}` : ''}
+                                {passVoid
+                                    ? (isCancelled ? 'The booking was cancelled' : 'Used: the table is over')
+                                    : `${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}${eventAt ? ` · ${format(eventAt, 'EEE d MMM')} · ${format(eventAt, 'h:mm a')}` : ''}`}
                             </Text>
                         </View>
                         <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>View pass</Text>
@@ -1068,42 +1177,101 @@ export default function OrderDetailScreen() {
                         activeOpacity={1}
                         onPress={() => setReviewModalVisible(false)}
                     />
-                    <View style={{ backgroundColor: palette.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, borderTopWidth: 1, borderColor: CARD_BORDER }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>Rate your experience</Text>
-                            <TouchableOpacity onPress={() => setReviewModalVisible(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                    <View style={{ backgroundColor: palette.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 36, borderTopWidth: 1, borderColor: CARD_BORDER }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                            <Text style={{ ...type.micro, fontFamily: fonts.bold, color: palette.accent, letterSpacing: 0.8 }}>STEP {reviewStep} OF 3</Text>
+                            <TouchableOpacity onPress={() => setReviewModalVisible(false)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Close">
                                 <X size={22} color={palette.muted} />
                             </TouchableOpacity>
                         </View>
 
-                        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 20 }}>
-                            {[1, 2, 3, 4, 5].map((n) => (
-                                <TouchableOpacity key={n} onPress={() => setReviewRating(n)} hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}>
-                                    <Star size={36} color="#FFCD00" fill={n <= reviewRating ? '#FFCD00' : 'transparent'} />
+                        {reviewStep === 1 ? (
+                            <>
+                                {/* Step 1: just the stars */}
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.ink }}>How was your table?</Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.muted, marginTop: 4 }}>Tap the stars to rate {cookKitchenName || cook?.full_name || 'the host'}.</Text>
+                                <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 24, marginBottom: 28 }}>
+                                    {[1, 2, 3, 4, 5].map((n) => (
+                                        <TouchableOpacity key={n} onPress={() => setReviewRating(n)} hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }} accessibilityRole="button" accessibilityLabel={`${n} star${n === 1 ? '' : 's'}`}>
+                                            <Star size={42} color={palette.accent} strokeWidth={1.75} fill={n <= reviewRating ? palette.accent : 'transparent'} />
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
+                                <TouchableOpacity
+                                    onPress={() => setReviewStep(2)}
+                                    disabled={reviewRating === 0}
+                                    style={{ height: 54, borderRadius: 16, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: reviewRating === 0 ? 0.5 : 1 }}
+                                >
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: '#FFFFFF' }}>Next: write a public review</Text>
+                                    <ChevronRight size={18} color="white" />
                                 </TouchableOpacity>
-                            ))}
-                        </View>
-
-                        <TextInput
-                            placeholder="Add a comment (optional)"
-                            placeholderTextColor={palette.muted}
-                            value={reviewComment}
-                            onChangeText={setReviewComment}
-                            multiline
-                            textAlignVertical="top"
-                            style={{ minHeight: 90, backgroundColor: FIELD_FILL, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontFamily: fonts.regular, fontSize: 15, color: palette.ink, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.25)', marginBottom: 16 }}
-                        />
-
-                        <TouchableOpacity
-                            onPress={handleSubmitReview}
-                            disabled={reviewRating === 0 || submittingReview}
-                            style={{ height: 54, borderRadius: 16, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: reviewRating === 0 || submittingReview ? 0.5 : 1, shadowColor: palette.accent, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 }}
-                        >
-                            {submittingReview
-                                ? <ActivityIndicator size="small" color="white" />
-                                : <><Check size={18} color="white" /><Text style={{ fontFamily: fonts.bold, fontSize: 16, color: '#FFFFFF' }}>Submit review</Text></>}
-                        </TouchableOpacity>
+                            </>
+                        ) : reviewStep === 2 ? (
+                            <>
+                                {/* Step 2: the written review, which everyone can read */}
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.ink }}>Write a public review</Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.muted, marginTop: 4 }}>
+                                    It shows on {cookKitchenName || 'the host'}'s kitchen page and on your profile, so keep it about the food, the table and the welcome.
+                                </Text>
+                                <TouchableOpacity onPress={() => setReviewStep(1)} accessibilityRole="button" accessibilityLabel="Change your stars" style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 14, marginBottom: 12, alignSelf: 'flex-start' }}>
+                                    {[1, 2, 3, 4, 5].map((n) => (
+                                        <Star key={n} size={18} color={palette.accent} fill={n <= reviewRating ? palette.accent : 'transparent'} />
+                                    ))}
+                                    <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.accent, marginLeft: 8, textDecorationLine: 'underline' }}>Change</Text>
+                                </TouchableOpacity>
+                                <TextInput
+                                    placeholder="What made the night? (optional)"
+                                    placeholderTextColor={palette.muted}
+                                    value={reviewComment}
+                                    onChangeText={setReviewComment}
+                                    multiline
+                                    autoFocus
+                                    textAlignVertical="top"
+                                    style={{ minHeight: 110, backgroundColor: FIELD_FILL, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontFamily: fonts.regular, fontSize: 15, color: palette.ink, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.25)', marginBottom: 16 }}
+                                />
+                                <TouchableOpacity
+                                    onPress={() => setReviewStep(3)}
+                                    style={{ height: 54, borderRadius: 16, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                                >
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: '#FFFFFF' }}>Next</Text>
+                                    <ChevronRight size={18} color="white" />
+                                </TouchableOpacity>
+                            </>
+                        ) : (
+                            <>
+                                {/* Step 3: an optional private note, sent once to the host's messages with the review */}
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.ink }}>A private note to {cookKitchenName || cook?.full_name?.split(' ')[0] || 'your host'}</Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.muted, marginTop: 4, marginBottom: 14 }}>
+                                    Optional. Only the host sees this, in your messages. Say thank you or share a tip for next time.
+                                </Text>
+                                <TextInput
+                                    placeholder="Thank you for having us... (optional)"
+                                    placeholderTextColor={palette.muted}
+                                    value={hostNote}
+                                    onChangeText={setHostNote}
+                                    multiline
+                                    autoFocus
+                                    maxLength={2000}
+                                    textAlignVertical="top"
+                                    style={{ minHeight: 100, backgroundColor: FIELD_FILL, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontFamily: fonts.regular, fontSize: 15, color: palette.ink, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.25)', marginBottom: 16 }}
+                                />
+                                <TouchableOpacity
+                                    onPress={handleSubmitReview}
+                                    disabled={reviewRating === 0 || submittingReview}
+                                    style={{ height: 54, borderRadius: 16, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: reviewRating === 0 || submittingReview ? 0.5 : 1, shadowColor: palette.accent, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 }}
+                                >
+                                    {submittingReview
+                                        ? <ActivityIndicator size="small" color="white" />
+                                        : <><Check size={18} color="white" /><Text style={{ fontFamily: fonts.bold, fontSize: 16, color: '#FFFFFF' }}>{hostNote.trim() ? 'Post review & send note' : 'Post review'}</Text></>}
+                                </TouchableOpacity>
+                                <TouchableOpacity onPress={() => setReviewStep(2)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ alignSelf: 'center', marginTop: 14 }}>
+                                    <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.muted, textDecorationLine: 'underline' }}>Back to your review</Text>
+                                </TouchableOpacity>
+                            </>
+                        )}
                     </View>
+                    </KeyboardAvoidingView>
                 </View>
             </Modal>
         </SafeAreaView>

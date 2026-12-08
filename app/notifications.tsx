@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { Image } from '@/components/AppImage';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, Bell, Check, CheckCheck, Flame, Utensils, X } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
@@ -9,22 +8,24 @@ import { supabase } from '@/lib/supabase';
 import { openConversationWithGuest } from '@/lib/messaging';
 import { palette, fonts } from '@/constants/theme';
 import { useNotificationFeed, type NotificationItem } from '@/lib/notificationFeed';
+import ScreenHeader from '@/components/ScreenHeader';
 
 // What each order status looks like: a small icon on the host's photo, in a colour that matches the news.
+const GOOD = { color: 'white', bg: palette.accent };
 const STATUS_LOOK: Record<string, { Icon: any; color: string; bg: string }> = {
-  New: { Icon: Bell, color: '#C25327', bg: '#FFE7DC' },
-  Accepted: { Icon: Check, color: '#007A33', bg: '#DCFCE7' },
-  Cooking: { Icon: Flame, color: '#C25327', bg: '#FFE7DC' },
-  Ready: { Icon: Utensils, color: '#92600A', bg: '#FDEFC8' },
-  Completed: { Icon: CheckCheck, color: '#007A33', bg: '#DCFCE7' },
+  New: { Icon: Bell, ...GOOD },
+  Accepted: { Icon: Check, ...GOOD },
+  Cooking: { Icon: Flame, ...GOOD },
+  Ready: { Icon: Utensils, ...GOOD },
+  Completed: { Icon: CheckCheck, color: 'white', bg: palette.ink },
   Declined: { Icon: X, color: '#B3261E', bg: '#FDEDED' },
   Cancelled: { Icon: X, color: '#B3261E', bg: '#FDEDED' },
 };
-const lookFor = (status: string) => STATUS_LOOK[status] ?? { Icon: Bell, color: palette.accent, bg: '#FFE7DC' };
+const lookFor = (status: string) => STATUS_LOOK[status] ?? { Icon: Bell, ...GOOD };
 
 type HostActions = { busy: boolean; onAccept: (item: NotificationItem) => void; onDecline: (item: NotificationItem) => void; onMessage: (item: NotificationItem) => void };
 
-const NotificationRow = React.memo(({ item, onPress, host }: { item: NotificationItem; onPress: (item: NotificationItem) => void; host?: HostActions }) => {
+const NotificationRow = React.memo(({ item, onPress, host, first }: { item: NotificationItem; onPress: (item: NotificationItem) => void; host?: HostActions; first?: boolean }) => {
   const { Icon, color, bg } = lookFor(item.status);
   const unread = item.unread;
 
@@ -37,27 +38,25 @@ const NotificationRow = React.memo(({ item, onPress, host }: { item: Notificatio
       style={{
         flexDirection: 'row',
         gap: 14,
-        paddingHorizontal: 20,
+        paddingHorizontal: 14,
         paddingVertical: 16,
-        backgroundColor: unread ? 'rgba(194, 83, 39, 0.08)' : palette.surface,
-        borderBottomWidth: 1,
-        borderBottomColor: 'rgba(221, 193, 182, 0.5)',
+        backgroundColor: unread ? 'rgba(194, 83, 39, 0.07)' : 'transparent',
       }}
     >
-      {/* Unread marker down the left edge */}
-      {unread && <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: palette.accent }} />}
+      {/* Inset line between rows in the same card (not above the first) */}
+      {!first && <View style={{ position: 'absolute', top: 0, left: 76, right: 0, height: 1, backgroundColor: 'rgba(194, 83, 39,0.12)' }} />}
 
       {/* Host photo (or the status icon on its own) with a small status badge */}
       <View style={{ width: 48, height: 48 }}>
         {item.image ? (
-          <Image source={{ uri: item.image }} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#F2DFD7', opacity: unread ? 1 : 0.85 }} contentFit="cover" />
+          <Image source={{ uri: item.image }} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: palette.canvas, borderWidth: 1.5, borderColor: 'rgba(194, 83, 39,0.35)' }} contentFit="cover" />
         ) : (
           <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
             <Icon size={22} color={color} />
           </View>
         )}
         {item.image && (
-          <View style={{ position: 'absolute', right: -4, bottom: -4, width: 22, height: 22, borderRadius: 11, backgroundColor: bg, borderWidth: 2, borderColor: unread ? '#F7E5DC' : palette.surface, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ position: 'absolute', right: -4, bottom: -4, width: 22, height: 22, borderRadius: 11, backgroundColor: bg, borderWidth: 2, borderColor: palette.card, alignItems: 'center', justifyContent: 'center' }}>
             <Icon size={11} color={color} strokeWidth={3} />
           </View>
         )}
@@ -65,13 +64,13 @@ const NotificationRow = React.memo(({ item, onPress, host }: { item: Notificatio
 
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontFamily: unread ? fonts.bold : fonts.semibold, fontSize: 15, color: unread ? palette.ink : '#56423B' }}>
+          <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.bold, fontSize: 15, color: palette.ink }}>
             {item.title}
           </Text>
           <Text style={{ fontFamily: unread ? fonts.semibold : fonts.regular, fontSize: 12, color: unread ? palette.accent : palette.muted }}>{item.time}</Text>
           {unread && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: palette.accent }} />}
         </View>
-        <Text numberOfLines={2} style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19, color: unread ? '#3D2C26' : palette.muted, marginTop: 3 }}>
+        <Text numberOfLines={2} style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19, color: unread ? palette.ink : palette.bodyText, marginTop: 3 }}>
           {item.message}
         </Text>
 
@@ -100,9 +99,18 @@ const NotificationRow = React.memo(({ item, onPress, host }: { item: Notificatio
   );
 });
 
+// A group of rows on one warm card, like Account Settings on the Profile tab
+function Group({ items, onPress, host }: { items: NotificationItem[]; onPress: (item: NotificationItem) => void; host?: HostActions }) {
+  return (
+    <View style={{ marginHorizontal: 16, backgroundColor: palette.card, borderRadius: 20, overflow: 'hidden', shadowColor: palette.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}>
+      {items.map((n, i) => <NotificationRow key={n.id} item={n} onPress={onPress} host={host} first={i === 0} />)}
+    </View>
+  );
+}
+
 function SectionLabel({ title, count }: { title: string; count?: number }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 10 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 10 }}>
       <Text style={{ fontFamily: fonts.bold, fontSize: 12, letterSpacing: 1.2, color: palette.muted, textTransform: 'uppercase' }}>{title}</Text>
       {!!count && (
         <View style={{ minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
@@ -117,8 +125,11 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { items, unreadCount, mode, isLoading, markRead, markAllRead } = useNotificationFeed();
 
+  // New (unread), then the rest split into this week and earlier
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const unread = items.filter((i) => i.unread);
-  const earlier = items.filter((i) => !i.unread);
+  const thisWeek = items.filter((i) => !i.unread && i.createdAt.getTime() >= weekAgo);
+  const earlier = items.filter((i) => !i.unread && i.createdAt.getTime() < weekAgo);
 
   const queryClient = useQueryClient();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -173,29 +184,27 @@ export default function NotificationsScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: palette.surface }} edges={['top']}>
+    <View style={{ flex: 1, backgroundColor: palette.canvas }}>
       <View style={{ flex: 1, backgroundColor: palette.canvas }}>
-        {/* Header */}
-        <View style={{ backgroundColor: palette.surface, paddingHorizontal: 20, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(221, 193, 182, 0.6)' }}>
-          <TouchableOpacity onPress={() => router.back()} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -8 }} accessibilityLabel="Back">
-            <ArrowLeft size={24} color="#2D241E" />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: fonts.bold, fontSize: 20, color: palette.ink }}>{mode === 'host' ? 'Host notifications' : 'Notifications'}</Text>
-            <Text style={{ fontFamily: fonts.medium, fontSize: 12.5, color: unreadCount > 0 ? palette.accent : palette.muted, marginTop: 1 }}>
-              {unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up"}
-            </Text>
-          </View>
-          {unreadCount > 0 && (
+        {/* Same header as Messages, Seats and Watchlist */}
+        <ScreenHeader
+          title={mode === 'host' ? 'Host notifications' : 'Notifications'}
+          subtitle={unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up"}
+          left={
+            <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Back">
+              <ArrowLeft size={24} color={palette.ink} />
+            </TouchableOpacity>
+          }
+          right={unreadCount > 0 ? (
             <TouchableOpacity
               onPress={markAllRead}
               accessibilityRole="button"
-              style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9999, backgroundColor: 'rgba(194, 83, 39, 0.1)', borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.3)' }}
+              style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9999, backgroundColor: palette.accent }}
             >
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.accent }}>Mark all read</Text>
+              <Text style={{ fontFamily: fonts.bold, fontSize: 12.5, color: 'white' }}>Mark all read</Text>
             </TouchableOpacity>
-          )}
-        </View>
+          ) : undefined}
+        />
 
         {isLoading ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -206,21 +215,30 @@ export default function NotificationsScreen() {
             {unread.length > 0 && (
               <>
                 <SectionLabel title="New" count={unread.length} />
-                {unread.map((n) => <NotificationRow key={n.id} item={n} onPress={open} host={hostActions} />)}
+                <Group items={unread} onPress={open} host={hostActions} />
+              </>
+            )}
+
+            {thisWeek.length > 0 && (
+              <>
+                <SectionLabel title="This week" />
+                <Group items={thisWeek} onPress={open} host={hostActions} />
               </>
             )}
 
             {earlier.length > 0 && (
               <>
                 <SectionLabel title="Earlier" />
-                {earlier.map((n) => <NotificationRow key={n.id} item={n} onPress={open} host={hostActions} />)}
+                <Group items={earlier} onPress={open} host={hostActions} />
               </>
             )}
 
             {items.length === 0 && (
               <View style={{ alignItems: 'center', paddingVertical: 96, paddingHorizontal: 32 }}>
-                <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: palette.surface, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
-                  <Bell size={34} color={palette.accent} />
+                <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: 'rgba(194, 83, 39,0.12)', alignItems: 'center', justifyContent: 'center', marginBottom: 18 }}>
+                  <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
+                    <Bell size={28} color="white" />
+                  </View>
                 </View>
                 <Text style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink, marginBottom: 6 }}>You're all caught up</Text>
                 <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: palette.muted, textAlign: 'center' }}>
@@ -233,6 +251,6 @@ export default function NotificationsScreen() {
           </ScrollView>
         )}
       </View>
-    </SafeAreaView>
+    </View>
   );
 }

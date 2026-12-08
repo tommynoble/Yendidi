@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
     ArrowLeft, Heart, Star, Plus, Minus, ChefHat, Flame,
     ShoppingCart, MapPin, Utensils, Navigation, Share2, Upload, Pencil, Flag,
-    Sparkles, Shield, Check, Wifi, Music, Car, Droplet,
+    Sparkles, Shield, Check, BadgeCheck, Wifi, Music, Car, Droplet,
     Info, ChevronRight, CheckCircle2, Coffee, Users as UsersIcon, Leaf,
     Wheat, Soup, Apple, Fish, Cake, Sprout, X
 } from 'lucide-react-native';
@@ -52,8 +52,8 @@ import { palette, type, fonts } from '@/constants/theme';
 import { FREE_RESERVATIONS } from '@/lib/launchMode';
 import { tapSelect } from '@/lib/haptics';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
+import KitchenMap from '@/components/KitchenMap';
 import { REQUIRE_ID_TO_BOOK, canBook, idVerificationHref, setAfterIdGate } from '@/lib/idVerification';
-import RibbonBadgeIcon from '@/components/RibbonBadgeIcon';
 import SectionHeader from '@/components/SectionHeader';
 import CourseList, { Course } from '@/components/CourseList';
 import TableGuests from '@/components/TableGuests';
@@ -68,15 +68,6 @@ const TABLET_COLUMN = 720;
 // Side padding that centres that column. On a phone it's the usual 20.
 const SIDE_PAD = IS_TABLET ? Math.max(20, (CONTENT_W - TABLET_COLUMN) / 2) : 20;
 
-const DINE_IN_1 = require('@/assets/images/dine_in_1.jpg');
-const DINE_IN_2 = require('@/assets/images/dine_in_2.jpg');
-const DINE_IN_3 = require('@/assets/images/dine_in_3.jpg');
-
-const DINE_IN_PHOTOS = [
-    { image: DINE_IN_3, caption: 'True local flavors' },
-    { image: DINE_IN_2, caption: 'Authentic dining seating' },
-    { image: DINE_IN_1, caption: 'Traditional food preparation' },
-];
 
 // Haversine formula → distance in km
 function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -121,7 +112,6 @@ export default function ListingDetailScreen() {
     const photoTourScrollRef = useRef<ScrollView>(null);
     const heroSliderRef = useRef<ScrollView>(null);
     const lightboxRef = useRef<FlatList>(null);
-    const sectionOffsets = useRef<Record<string, number>>({});
     const FAVORITES_KEY = 'yendidii_favorites';
 
     // "Tap to confirm" on the date card. Deliberately not saved: leaving the page resets it, so guests confirm again on return.
@@ -251,25 +241,19 @@ export default function ListingDetailScreen() {
         return getDishImage(listing.title, listing.image);
     }, [listing]);
 
-    // Create array of images for slider (food, kitchen workspace, dining table)
+    // The host's own photos for this listing, nothing else (no stock photos that would look like this table).
+    // No photos uploaded: just the dish's fallback picture.
     const sliderImages = useMemo(() => {
         if (!listing) return [];
         const imgs = listing.image ? listing.image.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
         if (imgs.length > 0) {
             return imgs.map((img: string) => getDishImage(listing.title, img));
         }
-        return [
-            getDishImage(listing.title, null),
-            { uri: 'https://images.unsplash.com/photo-1556910103-1c02745aae4d?w=800' }, // Cozy kitchen workspace (no people)
-            { uri: 'https://images.unsplash.com/photo-1529566652340-2c41a226ce81?w=800' }  // Cozy table setup (no people)
-        ];
+        return [getDishImage(listing.title, null)];
     }, [listing]);
 
-    // Flat, swipeable sequence for the photo tour lightbox — dish photos first, then the dine-in gallery
-    const allPhotos = useMemo(() => [
-        ...sliderImages.map((img: any) => ({ image: img, caption: null as string | null, section: 'The Dish' })),
-        ...DINE_IN_PHOTOS.map((p) => ({ image: p.image, caption: p.caption as string | null, section: 'Dining Experience' })),
-    ], [sliderImages]);
+    // Flat, swipeable sequence for the photo tour lightbox: the listing's own photos only
+    const allPhotos = useMemo(() => sliderImages.map((img: any) => ({ image: img })), [sliderImages]);
 
     // Compute distance between eater and cook
     const distanceKm = useMemo(() => {
@@ -371,12 +355,6 @@ export default function ListingDetailScreen() {
         }
     };
 
-    const scrollToSection = (key: string) => {
-        const y = sectionOffsets.current[key];
-        if (y !== undefined) {
-            photoTourScrollRef.current?.scrollTo({ y: y - 12, animated: true });
-        }
-    };
 
     if (isLoading) {
         return (
@@ -612,79 +590,56 @@ export default function ListingDetailScreen() {
 
                     {/* Food description */}
                     {!!listing.description?.trim() && (
-                        <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 22, textAlign: 'left', marginBottom: 18 }}>
+                        <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 22, textAlign: 'left', marginBottom: 20 }}>
                             {listing.description.trim()}
                         </Text>
                     )}
 
-                    {/* Avatar Stack — who's already in */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 10, marginBottom: 6 }}>
-                        <SeatStack id={listing.id} guests={confirmedGuests} booked={Math.max(0, SESSION_SERVING_CAP - (listing.portions_available ?? SESSION_SERVING_CAP))} size={36} />
-                        <Text style={{ ...type.body, fontFamily: fonts.semibold, color: palette.muted }}>
-                            Already at the table
-                        </Text>
-                    </View>
-
-                    {/* Rating, Reviews & Prep Time Row */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', flexWrap: 'wrap', gap: 6, marginBottom: 20 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                            <Star size={14} color={palette.accent} fill={palette.accent} />
-                            <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.ink }}>
-                                {listing.profiles?.rating ? Number(listing.profiles.rating).toFixed(1) : 'New'}
-                            </Text>
-                        </View>
-                        {(reviewCount ?? 0) > 0 && (
-                            <>
-                                <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: 'rgba(122, 92, 83, 0.5)', marginHorizontal: 3 }} />
-                                <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.ink }}>
-                                    {reviewCount} review{reviewCount === 1 ? '' : 's'}
-                                </Text>
-                            </>
-                        )}
-                        <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: 'rgba(122, 92, 83, 0.5)', marginHorizontal: 3 }} />
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                            <Flame size={14} color={palette.accent} strokeWidth={2.75} />
-                            <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.accent }}>
-                                {listing.portions_available} seat{listing.portions_available === 1 ? '' : 's'} left
-                            </Text>
-                        </View>
-                    </View>
-
-                    {/* Thin Divider */}
-                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 14 }} />
-
-                    {/* Hosted By Row */}
-                    <TouchableOpacity
-                        onPress={() => router.push(`/cook/${listing.cook_id}`)}
-                        activeOpacity={0.8}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 16 }}
-                    >
-                        <View style={{ width: 66, height: 66, borderRadius: 33, backgroundColor: '#FFDBCE', alignItems: 'center', justifyContent: 'center' }}>
+                    {/* Host: photo (opens their profile), name, and their reviews */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+                        {/* Tapping the host's photo opens their profile */}
+                        <TouchableOpacity
+                            onPress={() => router.push(`/cook/${listing.cook_id}`)}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open the host's profile"
+                            style={{ width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(194, 83, 39,0.35)', alignItems: 'center', justifyContent: 'center' }}
+                        >
                             {(listing.profiles?.kitchen_image_url || listing.profiles?.avatar_url) ? (
                                 <Image
                                     source={{ uri: listing.profiles?.kitchen_image_url || listing.profiles?.avatar_url }}
-                                    style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: '#F2DFD7' }}
+                                    style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: '#F2DFD7' }}
                                 />
                             ) : (
-                                <View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: '#F2DFD7', alignItems: 'center', justifyContent: 'center' }}>
+                                <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: '#F2DFD7', alignItems: 'center', justifyContent: 'center' }}>
                                     <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 21, color: '#944421' }}>
                                         {(listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name || 'H').trim().charAt(0).toUpperCase()}
                                     </Text>
                                 </View>
                             )}
-                            <View style={{ position: 'absolute', bottom: 1, right: 1, width: 21, height: 21, borderRadius: 10.5, backgroundColor: '#FFCD00', alignItems: 'center', justifyContent: 'center' }}>
-                                <RibbonBadgeIcon height={13} />
+                            {/* Verified seal: accent-filled, white check (same seal as Kitchen Settings) */}
+                            <View style={{ position: 'absolute', bottom: -2, right: -2 }}>
+                                <BadgeCheck size={24} color="#FFFFFF" fill={palette.accent} strokeWidth={2} />
                             </View>
-                        </View>
-                        <View style={{ flex: 1 }}>
+                        </TouchableOpacity>
+                        <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={{ ...type.cardTitleSmall, color: palette.ink, textAlign: 'left' }} numberOfLines={1}>
                                 Hosted by {listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name || 'the host'}
                             </Text>
-                            <Text style={{ ...type.meta, color: palette.bodyText, textAlign: 'left' }}>
-                                Verified Host · {listing.profiles?.served_count > 0 ? `${listing.profiles.served_count}+ served` : 'New Host'}
-                            </Text>
+                            {/* "Great Host" and the review count (underlined, opens the host's profile where the reviews are) */}
+                            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 2 }}>
+                                <Text style={{ ...type.meta, color: palette.bodyText }}>Great Host · </Text>
+                                <TouchableOpacity onPress={() => router.push(`/cook/${listing.cook_id}`)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }} accessibilityRole="link">
+                                    <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink, textDecorationLine: 'underline' }}>
+                                        {(reviewCount ?? 0) > 0 ? `${reviewCount} review${reviewCount === 1 ? '' : 's'}` : 'No reviews yet'}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
                         </View>
-                    </TouchableOpacity>
+                    </View>
+
+                    {/* Thin Divider */}
+                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
 
                     {/* Highlights — three boxes, all from the event's real details */}
                     {(() => {
@@ -698,7 +653,7 @@ export default function ListingDetailScreen() {
                         return (
                             <View style={{ flexDirection: 'row', gap: 6, marginBottom: 16 }}>
                                 {highlights.map((h) => (
-                                    <View key={h.title} style={{ flex: 1, backgroundColor: palette.surface, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 4 }}>
+                                    <View key={h.title} style={{ flex: 1, backgroundColor: '#FDFAF8', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 4 }}>
                                         {h.icon}
                                         <View style={{ alignItems: 'center' }}>
                                             <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_600SemiBold', color: palette.ink, textAlign: 'center' }} numberOfLines={1}>{h.title}</Text>
@@ -729,7 +684,8 @@ export default function ListingDetailScreen() {
                         const nearby = !canSeeLandmark && landmark ? 'Shared after booking' : landmark ? (/^(near|behind|opposite|next to|beside|close to|across|off|along|by)\b/i.test(landmarkClean) ? landmarkClean.charAt(0).toUpperCase() + landmarkClean.slice(1) : `Near ${landmarkClean}`) : 'Near Ecobank';
 
                         return (
-                            <View style={{ gap: 28, marginBottom: 28 }}>
+                            <>
+                            <View style={{ marginBottom: 20 }}>
                                 <TimeLocationCards
                                     dateTitle={scheduled ? format(start as Date, 'EEEE, MMM d') : 'Saturday, Nov 14'}
                                     timeLine={scheduled ? format(start as Date, 'h:mm a') : '6:00 PM'}
@@ -738,6 +694,21 @@ export default function ListingDetailScreen() {
                                     locationLine={nearby}
                                 />
                             </View>
+                            {/* Where you'll be: the kitchen on a map, as its own section. Only when the listing has real coordinates (no made-up pin) */}
+                            {!!listing.latitude && !!listing.longitude && !!listing.cook_id && (
+                                <View style={{ marginBottom: 20 }}>
+                                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
+                                    <KitchenMap
+                                        hostId={listing.cook_id}
+                                        listingId={String(listing.id)}
+                                        latitude={Number(listing.latitude)}
+                                        longitude={Number(listing.longitude)}
+                                        distanceLabel={distanceKm != null ? distanceLabel : null}
+                                        fallbackArea={hostLocation}
+                                    />
+                                </View>
+                            )}
+                            </>
                         );
                     })()}
 
@@ -764,9 +735,9 @@ export default function ListingDetailScreen() {
                         if (courses.length === 0) {
                             return (
                                 <>
-                                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+                                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
                                     <SectionHeader inset={false} title="On the Table" subtitle="The menu for this gathering" extraBottom={12} />
-                                    <View style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 16, marginBottom: 24 }}>
+                                    <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16, marginBottom: 20 }}>
                                         <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
                                             The host hasn't shared the menu yet. You can ask them once you've booked.
                                         </Text>
@@ -780,7 +751,7 @@ export default function ListingDetailScreen() {
                         return (
                             <>
                                 {/* Thin Divider */}
-                                <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+                                <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
                                 <SectionHeader
                                     inset={false}
                                     title="On the Table"
@@ -788,7 +759,7 @@ export default function ListingDetailScreen() {
                                     badge={courses.length > 1 ? `${courses.length} Courses` : undefined}
                                     extraBottom={12}
                                 />
-                                <View style={{ marginBottom: 24 }}>
+                                <View style={{ marginBottom: 20 }}>
                                     <CourseList courses={courses} />
                                 </View>
                             </>
@@ -796,7 +767,7 @@ export default function ListingDetailScreen() {
                     })()}
 
                     {/* Thin Divider */}
-                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 14 }} />
+                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
 
                     {/* Who's at the table: the guests whose booking the host has confirmed */}
                     {(() => {
@@ -811,7 +782,7 @@ export default function ListingDetailScreen() {
                                     subtitle={`${seatsClaimed} seat${seatsClaimed === 1 ? '' : 's'} claimed • ${spacesWaiting} space${spacesWaiting === 1 ? '' : 's'} waiting`}
                                     extraBottom={12}
                                 />
-                                <View style={{ marginBottom: 24 }}>
+                                <View style={{ marginBottom: 20 }}>
                                     {confirmedGuests.length > 0 ? (
                                         <TableGuests
                                             showHeader={false}
@@ -821,7 +792,7 @@ export default function ListingDetailScreen() {
                                             guests={confirmedGuests.slice(0, 5).map((g) => ({ name: g.name, avatarUrl: g.avatarUrl, role: `${g.seats} seat${g.seats === 1 ? '' : 's'}` }))}
                                         />
                                     ) : (
-                                        <View style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 16 }}>
+                                        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16 }}>
                                             <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
                                                 {seatsClaimed > 0
                                                     ? 'Guests appear here once the host has confirmed their booking.'
@@ -841,29 +812,22 @@ export default function ListingDetailScreen() {
                         return (
                             <>
                                 {/* Thin Divider */}
-                                <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 14 }} />
+                                <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
                                 <SectionHeader
                                     inset={false}
                                     title="Gathering Notes"
                                     subtitle="Atmosphere and dietary details to know before you come"
                                     extraBottom={12}
                                 />
-                                <View style={{ marginBottom: 24 }}>
-                                    <GatheringNotes
-                                        notes={[
-                                            ...(atmosphere.length > 0 ? [{ label: 'Atmosphere', text: atmosphere.join(', ') }] : []),
-                                            ...(dietary.length > 0
-                                                ? [{ label: 'Dietary', text: `${dietary.join(', ')}. Stated by the host, so please confirm any allergies with them before booking.` }]
-                                                : [{ label: 'Allergies', text: 'Tell the host about any allergies or dietary needs when you book.' }]),
-                                        ]}
-                                    />
+                                <View style={{ marginBottom: 20 }}>
+                                    <GatheringNotes atmosphere={atmosphere} dietary={dietary} />
                                 </View>
                             </>
                         );
                     })()}
 
                     {/* Thin Divider */}
-                    <View style={{ height: 1, backgroundColor: '#F2DFD7', marginTop: 4, marginBottom: 8 }} />
+                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
 
                     {/* The host's own photos. Heading is the drinks they included; hidden when they added no photos. */}
                     {(() => {
@@ -876,7 +840,7 @@ export default function ListingDetailScreen() {
                                     inset={false}
                                     title={drinks || 'Step Into the Hearth'}
                                     subtitle="See what dining at this home looks and feels like"
-                                    extraBottom={8}
+                                    extraBottom={12}
                                 />
                                 <ScrollView
                                     horizontal
@@ -1056,63 +1020,14 @@ export default function ListingDetailScreen() {
                         </View>
                     </View>
 
-                    {/* Section thumbnail nav */}
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={{ flexGrow: 0, flexShrink: 0, height: 204 }}
-                        contentContainerStyle={{ paddingHorizontal: 16, gap: 14, paddingTop: 4, paddingBottom: 16 }}
-                    >
-                        <TouchableOpacity onPress={() => scrollToSection('dish')} activeOpacity={0.85} style={{ alignItems: 'center', width: 96 }}>
-                            <Image source={sliderImages[0]} style={{ width: 96, height: 124, borderRadius: 16 }} contentFit="cover" />
-                            <Text style={{ ...type.meta, lineHeight: 16, color: palette.ink, marginTop: 8, textAlign: 'center' }}>
-                                The Dish
-                            </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => scrollToSection('dining')} activeOpacity={0.85} style={{ alignItems: 'center', width: 96 }}>
-                            <Image source={DINE_IN_PHOTOS[0].image} style={{ width: 96, height: 124, borderRadius: 16 }} contentFit="cover" />
-                            <Text style={{ ...type.meta, lineHeight: 16, color: palette.ink, marginTop: 8, textAlign: 'center' }}>
-                                Dining{'\n'}Experience
-                            </Text>
-                        </TouchableOpacity>
-                    </ScrollView>
 
                     {/* Full photo list */}
                     <ScrollView ref={photoTourScrollRef} style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 20, paddingBottom: insets.bottom + 32 }}>
-                        <View onLayout={(e) => { sectionOffsets.current.dish = e.nativeEvent.layout.y; }}>
-                            <Text style={{ ...type.section, color: palette.ink, paddingHorizontal: 20, marginBottom: 16 }}>
-                                The Dish
-                            </Text>
-                            {sliderImages.map((img: any, index: number) => (
-                                <TouchableOpacity key={index} activeOpacity={0.9} onPress={() => setLightboxIndex(index)} style={{ paddingHorizontal: 20, marginBottom: 20 }}>
-                                    <Image
-                                        source={img}
-                                        style={{ width: '100%', height: 300, borderRadius: 24 }}
-                                        contentFit="cover"
-                                    />
-                                </TouchableOpacity>
-                            ))}
-                        </View>
-
-                        <View onLayout={(e) => { sectionOffsets.current.dining = e.nativeEvent.layout.y; }}>
-                            <Text style={{ ...type.section, color: palette.ink, paddingHorizontal: 20, marginBottom: 4 }}>
-                                Dining Experience
-                            </Text>
-                            {DINE_IN_PHOTOS.map((photo, index) => (
-                                <View key={index} style={{ marginTop: 16 }}>
-                                    <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, paddingHorizontal: 20, marginBottom: 12 }}>
-                                        {photo.caption}
-                                    </Text>
-                                    <TouchableOpacity activeOpacity={0.9} onPress={() => setLightboxIndex(sliderImages.length + index)} style={{ paddingHorizontal: 20 }}>
-                                        <Image
-                                            source={photo.image}
-                                            style={{ width: '100%', height: 300, borderRadius: 24 }}
-                                            contentFit="cover"
-                                        />
-                                    </TouchableOpacity>
-                                </View>
-                            ))}
-                        </View>
+                        {sliderImages.map((img: any, index: number) => (
+                            <TouchableOpacity key={index} activeOpacity={0.9} onPress={() => setLightboxIndex(index)} style={{ paddingHorizontal: 20, marginBottom: 16 }}>
+                                <Image source={img} style={{ width: '100%', height: 300, borderRadius: 24 }} contentFit="cover" />
+                            </TouchableOpacity>
+                        ))}
                     </ScrollView>
 
                     {/* Swipeable lightbox */}
@@ -1182,17 +1097,6 @@ export default function ListingDetailScreen() {
                                 </View>
                             </View>
 
-                            {/* Bottom caption */}
-                            <View style={{ position: 'absolute', bottom: insets.bottom + 24, left: 20, right: 20, alignItems: 'center' }}>
-                                <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>
-                                    {allPhotos[lightboxIndex]?.section}
-                                </Text>
-                                {allPhotos[lightboxIndex]?.caption && (
-                                    <Text style={{ ...type.card, fontFamily: fonts.medium, color: palette.ink }}>
-                                        {allPhotos[lightboxIndex]?.caption}
-                                    </Text>
-                                )}
-                            </View>
                         </View>
                     )}
                 </View>

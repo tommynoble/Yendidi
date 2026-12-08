@@ -11,6 +11,7 @@ import HostRow from '@/components/HostRow';
 import StoolIcon from '@/components/StoolIcon';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
+import { isBookingClosed } from '@/lib/eventTiming';
 
 type Props = {
     /** a listing row from Supabase, with its `profiles` join */
@@ -103,7 +104,7 @@ export default function EventCardCompact({ item, saved, onToggleSaved, animating
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                   <StoolIcon size={13} color={palette.accent} strokeWidth={2} />
                   <Text style={{ ...type.micro, color: palette.muted, flexShrink: 1 }} numberOfLines={1}>
-                    {item.portions_available > 0 ? `${item.portions_available} spot${item.portions_available === 1 ? '' : 's'} left` : 'Fully booked'}
+                    {!(item.portions_available > 0) ? 'Fully booked' : isBookingClosed(item) ? 'Booking closed' : `${item.portions_available} spot${item.portions_available === 1 ? '' : 's'} left`}
                   </Text>
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>

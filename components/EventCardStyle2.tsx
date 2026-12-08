@@ -12,6 +12,7 @@ import SeatStack from '@/components/SeatStack';
 import { useListingGuests } from '@/lib/useListingGuests';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
+import { isBookingClosed } from '@/lib/eventTiming';
 
 const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
@@ -68,61 +69,56 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     <AnimatedHeartOverlay visible={animatingLike} />
                 {!!item.order_deadline && isPotCountdownActive(item.order_deadline) && (
                     <View style={{ position: 'absolute', top: 12, left: 12, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
-                        <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: 'white' }}>{formatPotCountdownShort(item.order_deadline)}</Text>
+                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, color: 'white' }}>{formatPotCountdownShort(item.order_deadline)}</Text>
                     </View>
                 )}
                   </LandscapePhoto>
 
                   <View style={{ paddingHorizontal: 14, paddingBottom: 12, paddingTop: 0 }}>
+                  {/* Where, above the title */}
+                  {!!item.location_text?.trim() && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 10 }}>
+                      <MapPin size={13} color={palette.accent} strokeWidth={2.25} />
+                      <Text style={{ ...type.meta, fontSize: 12.5, lineHeight: 17, fontFamily: fonts.medium, color: palette.muted, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">{item.location_text.trim()}</Text>
+                    </View>
+                  )}
                   {/* Title left, price right */}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: 10 }}>
-                    <Text style={{ flex: 1, fontFamily: fonts.bold, fontSize: 21, lineHeight: 27, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: item.location_text?.trim() ? 12 : 10 }}>
+                    <Text style={{ flex: 1, fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
                     <View style={{ alignItems: 'flex-end', minWidth: 70 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
-                        <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>GH₵</Text>
-                        <Text style={{ ...type.hero, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
+                        <Text style={{ ...type.card, fontSize: 15, fontFamily: fonts.bold, color: palette.ink }}>GH₵</Text>
+                        <Text style={{ ...type.hero, fontSize: 30, lineHeight: 36, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
                       </View>
                       <Text style={{ ...type.meta, color: palette.bodyText }}>per seat</Text>
                     </View>
                   </View>
 
-                  {!!item.description?.trim() && (
-                    <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, marginTop: 6 }} numberOfLines={2} ellipsizeMode="tail">{item.description.trim()}</Text>
+                  {/* When */}
+                  {!!item.order_deadline && (
+                    <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
+                      <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
+                      <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: palette.ink, flexShrink: 1 }}>
+                        {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
+                      </Text>
+                    </View>
                   )}
 
-                  {/* When, where and the booking button */}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12 }}>
-                    <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                      {!!item.order_deadline && (
-                        <View style={{ flexDirection: 'row', alignItems: 'flex-start', alignSelf: 'stretch', gap: 6 }}>
-                          <View style={{ marginTop: 2 }}><CalendarIcon size={16} color={palette.accent} strokeWidth={2.25} /></View>
-                          <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.ink, flex: 1, minWidth: 0 }}>
-                            {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
-                          </Text>
-                        </View>
-                      )}
-                      {!!item.location_text?.trim() && (
-                        <View style={{ flexDirection: 'row', alignItems: 'flex-start', alignSelf: 'stretch', gap: 6 }}>
-                          <View style={{ marginTop: 2 }}><MapPin size={16} color={palette.accent} strokeWidth={2.25} /></View>
-                          <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.ink, flex: 1, minWidth: 0 }} numberOfLines={2} ellipsizeMode="tail">{item.location_text.trim()}</Text>
-                        </View>
-                      )}
+                  {/* Booking button, full width under the date */}
+                  {!isBookingClosed(item) ? (
+                    <TouchableOpacity
+                      onPress={() => onPress()}
+                      activeOpacity={0.85}
+                      accessibilityLabel="Book a seat"
+                      style={{ marginTop: 16, paddingVertical: 11, borderRadius: 10, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Text style={{ ...type.body, fontSize: 14, lineHeight: 19, fontFamily: fonts.semibold, color: 'white' }} numberOfLines={1}>Book a Seat</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={{ marginTop: 16, paddingVertical: 11, borderRadius: 10, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ ...type.body, fontSize: 14, lineHeight: 19, fontFamily: fonts.semibold, color: palette.muted }} numberOfLines={1}>{item.portions_available === 0 ? 'Fully booked' : 'Booking closed'}</Text>
                     </View>
-                    {(item.portions_available ?? 1) > 0 ? (
-                      <TouchableOpacity
-                        onPress={() => onPress()}
-                        activeOpacity={0.85}
-                        accessibilityLabel="Book a seat"
-                        style={{ paddingHorizontal: 22, paddingVertical: 9, borderRadius: 8, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
-                      >
-                        <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold, color: 'white' }} numberOfLines={1}>Book a Seat</Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <View style={{ paddingHorizontal: 18, paddingVertical: 9, borderRadius: 8, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
-                        <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold, color: palette.muted }} numberOfLines={1}>Fully booked</Text>
-                      </View>
-                    )}
-                  </View>
+                  )}
 
                   {/* Who is coming (left, the people icon instead of faces) and how many seats are left (right) */}
                   {(() => {

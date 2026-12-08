@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { View, Text, ScrollView, TextInput, TouchableOpacity, Pressable, KeyboardAvoidingView, Platform, Animated, LayoutAnimation, InteractionManager, RefreshControl, Dimensions, TouchableWithoutFeedback, Keyboard } from 'react-native';
 import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Search, MapPin, Star, ChevronRight, X, LayoutDashboard, TrendingUp, Users as UsersIcon, Clock as ClockIcon, Plus, Flame, ChefHat, Heart, Leaf, Utensils, Soup, Fish, Cake, Apple, Sprout, Wheat, ShoppingBag, Check, MessageCircle, Calendar as CalendarIcon } from 'lucide-react-native';
+import { Search, MapPin, Star, ChevronRight, X, LayoutDashboard, TrendingUp, Users as UsersIcon, Clock as ClockIcon, Plus, Flame, ChefHat, Heart, Leaf, Utensils, Soup, Fish, Cake, Apple, Sprout, Wheat, ShoppingBag, Check, MessageCircle, Calendar as CalendarIcon, RotateCcw } from 'lucide-react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { useRouter, useNavigation, useFocusEffect } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,6 +40,7 @@ import HostRow from '@/components/HostRow';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import EventCardStyle2 from '@/components/EventCardStyle2';
 import EventCardCompact from '@/components/EventCardCompact';
+import { HOST_DAY_SELECT, eventDay, forGuests, isPastEvent } from '@/lib/eventTiming';
 import ShimmerBox from '@/components/ShimmerBox';
 import ShimmerImage from '@/components/ShimmerImage';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
@@ -285,7 +286,7 @@ export default function HomeScreen() {
       if (!user) return null;
       const { data } = await supabase
         .from('profiles')
-        .select('full_name, role, avatar_url')
+        .select('full_name, role, avatar_url, kitchen_image_url') // same select as the tab bar's query (they share one cache entry)
         .eq('id', user.id)
         .single();
       return data;
@@ -387,7 +388,7 @@ export default function HomeScreen() {
     queryFn: async () => {
       let query = supabase
         .from('listings')
-        .select('*, profiles(full_name, avatar_url, rating, kitchen_image_url, location)')
+        .select(`*, profiles(full_name, avatar_url, rating, kitchen_image_url, location), ${HOST_DAY_SELECT}`)
         .eq('available', true);
 
       if (activeCategory !== 'All') {
@@ -396,13 +397,14 @@ export default function HomeScreen() {
 
       const { data, error } = await query
         .order('created_at', { ascending: true })
-        .limit(20);
+        .limit(60);
 
       if (error) {
         console.error('Featured meals query error:', error);
         throw error;
       }
-      return data;
+      // Guests never see events whose day is over; bookable ones first, fully booked or closed ones after.
+      return forGuests(data).slice(0, 20);
     },
     enabled: !isCookMode,
     staleTime: 2 * 60 * 1000,
@@ -428,10 +430,10 @@ export default function HomeScreen() {
     queryFn: async () => {
       const { data } = await supabase
         .from('listings')
-        .select('*, profiles(full_name, avatar_url, rating, kitchen_image_url, location)')
+        .select(`*, profiles(full_name, avatar_url, rating, kitchen_image_url, location), ${HOST_DAY_SELECT}`)
         .eq('available', true)
         .limit(100);
-      return data || [];
+      return forGuests(data);
     },
     enabled: !isCookMode,
     staleTime: 5 * 60 * 1000,
@@ -545,12 +547,18 @@ export default function HomeScreen() {
     queryKey: ['my-menu', user?.id],
     queryFn: async () => {
       if (!user) return [];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('listings')
-        .select('*')
+        .select(`*, ${HOST_DAY_SELECT}`)
         .eq('cook_id', user.id)
         .or('archived.eq.false,archived.is.null');
-      return data || [];
+      // Throw instead of returning [] so a failed load retries rather than showing "Create Your First Event" to a host who has events.
+      if (error) throw error;
+      // An event is past once its host day is over (older events without a host day use their order deadline).
+      const withPast = (data || []).map((l: any) => ({ ...l, isPast: isPastEvent(l), sortDay: eventDay(l) ?? '9999-12-31' }));
+      // Upcoming first (soonest first), past events at the end (most recent first).
+      return withPast.sort((a: any, b: any) =>
+        a.isPast !== b.isPast ? (a.isPast ? 1 : -1) : a.isPast ? b.sortDay.localeCompare(a.sortDay) : a.sortDay.localeCompare(b.sortDay));
     },
     enabled: !!user && isCookMode,
     staleTime: 5 * 60 * 1000,
@@ -693,10 +701,11 @@ export default function HomeScreen() {
 
       const { data: mainDishResults } = await supabase
         .from('listings')
-        .select('*, profiles(full_name, avatar_url, rating, kitchen_image_url)')
-        .ilike('title', `%${searchQuery}%`);
+        .select(`*, profiles(full_name, avatar_url, rating, kitchen_image_url), ${HOST_DAY_SELECT}`)
+        .ilike('title', `%${searchQuery}%`)
+        .eq('available', true);
 
-      setSearchResults(mainDishResults || []);
+      setSearchResults(forGuests(mainDishResults));
     } catch (err) {
       console.error(err);
     }
@@ -710,13 +719,14 @@ export default function HomeScreen() {
 
   if (isCookMode) {
     const avatarUrl = (profileData as any)?.avatar_url;
+    const kitchenImageUrl = (profileData as any)?.kitchen_image_url as string | undefined;
     const completedCount = chefStats.completedCount;
     const totalCount = Math.max(chefStats.totalCount, 1);
     const progressPercent = Math.min(Math.round((completedCount / totalCount) * 100), 100);
     const hasEvents = (myMenu || []).length > 0;
-    const liveCount = (myMenu || []).filter((l: any) => l.available !== false).length;
-    // Says what is true right now instead of a fixed slogan.
-    const eventsSubtitle = !hasEvents
+    const liveCount = (myMenu || []).filter((l: any) => l.available !== false && !l.isPast).length;
+    // Says what is true right now instead of a fixed slogan. Nothing while the events are still loading.
+    const eventsSubtitle = !myMenu ? undefined : !hasEvents
       ? 'Nothing live yet. Create one to start taking bookings'
       : [
           liveCount > 0 ? `${liveCount} live` : 'None live right now',
@@ -749,9 +759,10 @@ export default function HomeScreen() {
                     <MessagesIcon size={24} count={unreadChats} />
                   </View>
                 </Pressable>
-                <Pressable onPress={() => router.push('/account')} accessibilityRole="button" accessibilityLabel="Profile and settings" hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}>
-                {avatarUrl ? (
-                  <Image source={{ uri: avatarUrl }} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#F2DFD7', borderWidth: 2, borderColor: palette.accent }} />
+                {/* The kitchen's photo, opening the kitchen's public page (what guests see). Your own photo stays on the Profile tab. */}
+                <Pressable onPress={() => user?.id && router.push(`/cook/${user.id}`)} accessibilityRole="button" accessibilityLabel="Your kitchen page" hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}>
+                {kitchenImageUrl || avatarUrl ? (
+                  <Image source={{ uri: kitchenImageUrl || avatarUrl }} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#F2DFD7', borderWidth: 2, borderColor: palette.accent }} />
                 ) : (
                   <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: palette.accent }}>
                     <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 17, color: 'white' }}>{displayName.charAt(0)}</Text>
@@ -920,7 +931,8 @@ export default function HomeScreen() {
             {/* My active Menu */}
             <View style={{ paddingHorizontal: 24, marginBottom: 20 }}>
               <SectionHeader title="Your Events" subtitle={eventsSubtitle} inset={false} actionLabel="Add Event" onActionPress={() => router.push(`/(tabs)/cook?new=${Date.now()}`)} extraBottom={4} />
-              {(!myMenu || myMenu.length === 0) ? (
+              {/* Only a brand-new host (events loaded, none at all) sees the first-event guide; nothing shows while loading */}
+              {!myMenu ? null : myMenu.length === 0 ? (
                 <TouchableOpacity
                   onPress={() => router.push(`/(tabs)/cook?new=${Date.now()}`)}
                   activeOpacity={0.85}
@@ -960,18 +972,40 @@ export default function HomeScreen() {
                 {(myMenu || []).map((item: any) => (
                   <TouchableOpacity
                     key={item.id}
-                    style={{ width: 168, backgroundColor: '#F7EEE7', borderRadius: 20, overflow: 'hidden', shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.18, shadowRadius: 10, elevation: 2, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}
+                    style={{ width: 168, backgroundColor: '#F7EEE7', borderRadius: 20, overflow: 'hidden', shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: item.isPast ? 0 : 0.18, shadowRadius: 10, elevation: item.isPast ? 0 : 2, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}
                     onPress={() => router.push(`/listing/${item.id}`)}
                     activeOpacity={0.85}
                   >
+                    {/* Past events: photo and details fade, the "Past event" pill stays at full strength */}
+                    <View style={{ opacity: item.isPast ? 0.5 : 1 }}>
                     <Image source={getDishImage(item.title, item.image)} style={{ width: '100%', height: 120 }} contentFit="cover" />
                     <View style={{ padding: 12 }}>
                       <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: palette.ink, marginBottom: 4 }} numberOfLines={2}>{item.title}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                         <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: palette.accent }}>₵{item.price}</Text>
-                        <LiveBadge live={item.available !== false} />
+                        {!item.isPast && <LiveBadge live={item.available !== false} />}
                       </View>
                     </View>
+                    </View>
+                    {/* Past events: start a new event pre-filled from this one (the past event itself stays as it is) */}
+                    {item.isPast && (
+                      <TouchableOpacity
+                        onPress={() => router.push(`/(tabs)/cook?copy_from=${item.id}&new=${Date.now()}`)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Host ${item.title} again`}
+                        style={{ marginHorizontal: 12, marginBottom: 12, marginTop: -2, height: 34, borderRadius: 17, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                      >
+                        <RotateCcw size={13} color="#FFFFFF" />
+                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: '#FFFFFF' }}>Host again</Text>
+                      </TouchableOpacity>
+                    )}
+                    {item.isPast && (
+                      <View style={{ position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: '#3A2A24' }}>
+                        <ClockIcon size={11} color="#FFFFFF" />
+                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: '#FFFFFF' }}>Past event</Text>
+                      </View>
+                    )}
                   </TouchableOpacity>
                 ))}
                 {!!myMenu && myMenu.length > 0 && (
@@ -1432,7 +1466,8 @@ export default function HomeScreen() {
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 20, gap: 12, paddingBottom: 32 }}
+                  // paddingTop: room above the cards, and keeps their shadow from being cut off by the slider's top edge
+                  contentContainerStyle={{ paddingHorizontal: 20, gap: 12, paddingTop: 22, paddingBottom: 32 }}
                   style={{ marginBottom: 0 }}
                   decelerationRate="fast"
                 >
@@ -1467,8 +1502,8 @@ export default function HomeScreen() {
                           <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(61,37,30,0.15)' }} />
                         </View>
 
-                        {/* Avatar overlapping the cover */}
-                        <View style={{ alignSelf: 'center', marginTop: IS_TABLET ? -30 : -22 }}>
+                        {/* Avatar overlapping the cover, on the left */}
+                        <View style={{ alignSelf: 'flex-start', marginLeft: IS_TABLET ? 14 : 10, marginTop: IS_TABLET ? -30 : -22 }}>
                           {host.avatarUrl ? (
                             <Image source={{ uri: host.avatarUrl }} style={{ width: IS_TABLET ? 60 : 44, height: IS_TABLET ? 60 : 44, borderRadius: IS_TABLET ? 30 : 22, borderWidth: 3, borderColor: palette.surface, backgroundColor: '#F2DFD7' }} />
                           ) : (

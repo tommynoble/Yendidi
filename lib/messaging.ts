@@ -46,11 +46,16 @@ export async function openConversationWithGuest(guestId: string): Promise<string
 }
 
 export async function fetchConversations(me: string): Promise<{ conversations: Conversation[]; people: Record<string, Person>; blockedIds: string[] }> {
-    const { data, error } = await supabase
-        .from('conversations')
-        .select('*')
-        .or(`guest_id.eq.${me},cook_id.eq.${me}`)
-        .order('last_message_at', { ascending: false });
+    // The chats and my block list load side by side, then the names and photos in one go.
+    const [{ data, error }, blockedIds] = await Promise.all([
+        supabase
+            .from('conversations')
+            .select('*')
+            .or(`guest_id.eq.${me},cook_id.eq.${me}`)
+            .order('last_message_at', { ascending: false })
+            .limit(100),
+        fetchBlockedIds(me),
+    ]);
     if (error) throw error;
 
     const conversations = (data || []) as Conversation[];
@@ -58,7 +63,6 @@ export async function fetchConversations(me: string): Promise<{ conversations: C
         conversations.map(c => otherPersonId(c, me)),
         conversations.filter(c => c.guest_id === me).map(c => c.cook_id) // the people who are the host in their chat
     );
-    const blockedIds = await fetchBlockedIds(me);
     return { conversations, people, blockedIds };
 }
 

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, TextInput, Share, TouchableOpacity, ScrollView, Alert, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Wallet, Mail, Pencil, Check, Clock, X, Info, TrendingUp, CalendarDays, Calendar, Zap, PieChart, FileText } from 'lucide-react-native';
+import { ArrowLeft, Wallet, Mail, Pencil, Check, Clock, X, Info, TrendingUp, CalendarDays, Calendar, Zap, PieChart, FileText, BarChart3, ChevronRight } from 'lucide-react-native';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
@@ -238,6 +238,24 @@ export default function HostPayoutsScreen() {
                                         <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 18, color: palette.ink }}>{kitchenName || 'Your kitchen'}</Text>
                                     </View>
                                 </View>
+
+                                {/* Back to the Business Overview: bookings, guests and trends by period */}
+                                <TouchableOpacity
+                                    onPress={() => router.push('/business-overview')}
+                                    activeOpacity={0.8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Business overview"
+                                    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: palette.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 16, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}
+                                >
+                                    <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                                        <BarChart3 size={20} color={palette.accent} strokeWidth={2.25} />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 22, color: palette.ink }}>Business Overview</Text>
+                                        <Text style={{ fontFamily: fonts.medium, fontSize: 12, lineHeight: 16, color: palette.inkSoft, marginTop: 1 }} numberOfLines={1}>Bookings, guests and earnings by period</Text>
+                                    </View>
+                                    <ChevronRight size={18} color={palette.muted} />
+                                </TouchableOpacity>
 
                                 {FREE_RESERVATIONS && (
                                     <View style={{ backgroundColor: '#FFF1EC', borderRadius: 16, padding: 14, marginBottom: 16, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Share as RNShare, Alert } from 'react-native';
 import { Image } from '@/components/AppImage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MessageCircle, Share2, Heart, BadgeCheck, MapPin, Star, ChefHat, Clock, Users, Navigation, ChevronDown, ChevronUp, ArrowRight, Leaf, Sun, Moon, Calendar, Utensils, Hourglass, EyeOff, Flag } from 'lucide-react-native';
+import { ArrowLeft, MessageCircle, Share2, Heart, BadgeCheck, MapPin, Star, ChefHat, Clock, Users, CheckCircle2, ChevronDown, ChevronUp, ArrowRight, Sun, Moon, Calendar, Utensils, Hourglass, Flag } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQuery } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -14,6 +14,7 @@ import ReportSheet from '@/components/ReportSheet';
 import { openConversationWithHost } from '@/lib/messaging';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
+import { HOST_DAY_SELECT, forGuests } from '@/lib/eventTiming';
 
 const FAVORITE_COOKS_KEY = 'yendidii_favorite_cooks';
 
@@ -62,11 +63,12 @@ export default function CookProfileScreen() {
         queryFn: async () => {
             const { data, error } = await supabase
                 .from('listings')
-                .select('*, profiles(full_name, avatar_url)')
+                .select(`*, profiles(full_name, avatar_url), ${HOST_DAY_SELECT}`)
                 .eq('cook_id', id)
                 .eq('available', true);
             if (error) throw error;
-            return data;
+            // Guests see the host's upcoming events only, bookable ones first.
+            return forGuests(data);
         },
         enabled: !!id,
     });
@@ -127,6 +129,20 @@ export default function CookProfileScreen() {
         enabled: gatheringIds.length > 0,
     });
 
+    // Public track record (guests hosted, bookings done) from a database function, since visitors can't read a host's orders.
+    // Null until that function exists in the database, then the tiles fall back to what the profile already has.
+    const { data: hostStats } = useQuery({
+        queryKey: ['host-public-stats', id],
+        queryFn: async () => {
+            const { data, error } = await supabase.rpc('host_public_stats', { p_cook_id: id as string });
+            if (error) return null;
+            const row = Array.isArray(data) ? data[0] : data;
+            return row ? { bookingsDone: Number(row.bookings_done) || 0, guestsHosted: Number(row.guests_hosted) || 0 } : null;
+        },
+        enabled: !!id,
+        staleTime: 5 * 60 * 1000,
+    });
+
     const isLoading = isCookLoading || isMealsLoading;
 
     if (isLoading) {
@@ -159,7 +175,6 @@ export default function CookProfileScreen() {
         : null;
     const joinedDate = new Date(cook.created_at || cook.updated_at);
 
-    const menuMeals = (meals || []).filter((m: any) => !gatheringIds.includes(m.id));
     const visibleReviews = showAllReviews ? reviews : reviews?.slice(0, 2);
     // The kitchen's own photos come first; the dish photos only fill in for kitchens that haven't added any.
     const kitchenPhotos: string[] = cook.kitchen_photos?.length ? cook.kitchen_photos : cook.kitchen_image_url ? [cook.kitchen_image_url] : [];
@@ -228,71 +243,117 @@ export default function CookProfileScreen() {
                         </View>
                     </View>
 
-                    {/* Floating status pill */}
-                    <View className="absolute bottom-10 left-5 flex-row items-center gap-1.5 px-3 py-1 rounded-full bg-kente-yellow/90 shadow-sm">
-                        <Leaf size={14} color={palette.ink} fill={palette.ink} />
-                        <Text className="text-micro font-semibold text-brand-ink font-sans-semibold tracking-wide">Home Kitchen</Text>
-                    </View>
                 </View>
 
-                <View className="px-5 -mt-7 pb-10 gap-4">
-                    {/* Host Profile Header Card (overlapping) */}
-                    <View className="bg-brand-surface rounded-2xl p-5 shadow-lg gap-2">
-                        <View className="flex-row items-start justify-between gap-3">
-                            {/* Avatar with verified badge */}
-                            <View>
-                                <Image
-                                    source={{ uri: cook.avatar_url || cook.kitchen_image_url || 'https://media.screensdesign.com/gasset/7b8349e8-337a-47c1-9718-f6066ab6fd1f.png' }}
-                                    className="w-20 h-20 rounded-full shadow-md bg-surface-container"
-                                />
-                                {cook.verified && (
-                                    <View className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-kente-yellow items-center justify-center shadow-md">
-                                        <BadgeCheck size={16} color={palette.ink} />
-                                    </View>
-                                )}
-                            </View>
-
-                            {/* Verified pill & rating */}
-                            <View className="items-end gap-1">
-                                {cook.verified && (
-                                    <View className="flex-row items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary-fixed">
-                                        <BadgeCheck size={12} color="#7E2C00" />
-                                        <Text className="text-micro font-bold text-[#7E2C00] uppercase tracking-wider font-sans-bold">Verified Host</Text>
-                                    </View>
-                                )}
-                                <View className="flex-row items-center gap-1 pt-1">
-                                    <Star size={16} color={palette.accent} fill={palette.accent} />
-                                    <Text className="text-body font-bold text-brand-ink font-sans-bold">{cook.rating || 'New'}</Text>
-                                    {(reviews?.length || 0) > 0 && (
-                                        <Text className="text-body text-brand-muted font-sans">({reviews?.length} {reviews?.length === 1 ? 'review' : 'reviews'})</Text>
-                                    )}
-                                </View>
-                            </View>
-                        </View>
-
-                        {/* Identity */}
-                        <View className="mt-1">
-                            <Text className="text-hero font-bold text-brand-ink font-sans-bold">
+                {/* Content sheet curving over the photo, same as the event page */}
+                <View style={{ backgroundColor: palette.canvas, borderTopLeftRadius: 36, borderTopRightRadius: 36, marginTop: -32, paddingHorizontal: 20, paddingTop: 36, paddingBottom: 40, shadowColor: palette.ink, shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.07, shadowRadius: 12, elevation: 2 }}>
+                    {/* Kitchen photo, name and verified seal (approved hosts: the application only loads when approved) */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                        <Image
+                            source={{ uri: cook.kitchen_image_url || cook.avatar_url || 'https://media.screensdesign.com/gasset/7b8349e8-337a-47c1-9718-f6066ab6fd1f.png' }}
+                            style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: '#F2DFD7', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}
+                        />
+                        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Text style={{ ...type.hero, color: palette.ink, lineHeight: 32, flexShrink: 1 }} numberOfLines={2}>
                                 {kitchenName || cook.full_name || 'Cook'}
                             </Text>
-                            {kitchenName && cook.full_name && (
-                                <Text className="text-card text-brand-accent font-medium font-sans-medium">by {cook.full_name}</Text>
-                            )}
-                        </View>
-
-                        {/* Setting & meta chips */}
-                        <View className="flex-row flex-wrap items-center gap-2 pt-2">
-                            <View className="flex-row items-center gap-1 bg-brand-canvas px-2.5 py-1 rounded-full">
-                                <MapPin size={16} color={palette.accent} />
-                                <Text className="text-body font-semibold text-brand-muted font-sans-semibold">{cookLocation || 'Ghana'}</Text>
-                            </View>
-                            {specialties.map((spec: string, i: number) => (
-                                <View key={i} className="bg-brand-canvas px-2.5 py-1 rounded-full">
-                                    <Text className="text-body font-semibold text-brand-muted font-sans-semibold">{spec}</Text>
-                                </View>
-                            ))}
+                            {(cook.verified || !!cookApp) && <BadgeCheck size={24} color="#FFFFFF" fill={palette.accent} strokeWidth={2} />}
                         </View>
                     </View>
+
+                    {/* About the kitchen, like the event description */}
+                    {!!cookBio && (
+                        <View style={{ marginBottom: 20 }}>
+                            <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 22 }} numberOfLines={bioExpanded ? undefined : 3}>
+                                {cookBio}
+                            </Text>
+                            {cookBio.length > 140 && (
+                                <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: 6 }} onPress={() => setBioExpanded(!bioExpanded)}>
+                                    <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.accent }}>{bioExpanded ? 'Read less' : 'Read more'}</Text>
+                                    {bioExpanded ? <ChevronUp size={14} color={palette.accent} /> : <ChevronDown size={14} color={palette.accent} />}
+                                </TouchableOpacity>
+                            )}
+                        </View>
+                    )}
+
+                    {/* Host row, same as on the event page */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+                        <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(194, 83, 39,0.35)', alignItems: 'center', justifyContent: 'center' }}>
+                            <Image
+                                source={{ uri: cook.avatar_url || cook.kitchen_image_url || 'https://media.screensdesign.com/gasset/7b8349e8-337a-47c1-9718-f6066ab6fd1f.png' }}
+                                style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#F2DFD7' }}
+                            />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={{ ...type.cardTitleSmall, color: palette.ink }} numberOfLines={1}>
+                                Hosted by {cook.full_name || kitchenName || 'the host'}
+                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                                {!!cook.rating && <Star size={12} color={palette.accent} fill={palette.accent} />}
+                                {!!cook.rating && <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.ink }}>{cook.rating}</Text>}
+                                <Text style={{ ...type.meta, color: palette.bodyText }}>
+                                    {cook.rating ? '· ' : ''}Great Host · {(reviews?.length || 0) > 0 ? `${reviews?.length} ${reviews?.length === 1 ? 'review' : 'reviews'}` : 'No reviews yet'}
+                                </Text>
+                            </View>
+                        </View>
+                    </View>
+
+                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+
+                    {/* Three tiles, same as the event page */}
+                    {(() => {
+                        // Track record first: guests hosted and bookings done (real counts), then how often they host.
+                        const bookings = hostStats ? hostStats.bookingsDone : (cook.served_count || 0);
+                        const tiles = [
+                            hostStats ? { icon: <Users size={16} color={palette.accent} />, title: hostStats.guestsHosted > 0 ? `${hostStats.guestsHosted} ${hostStats.guestsHosted === 1 ? 'Guest' : 'Guests'}` : 'No guests yet', sub: 'Hosted' } : null,
+                            { icon: <CheckCircle2 size={16} color={palette.accent} />, title: bookings > 0 ? `${bookings} ${bookings === 1 ? 'Booking' : 'Bookings'}` : 'New Host', sub: bookings > 0 ? 'Completed' : 'First table soon' },
+                            frequencyLabel ? { icon: <Clock size={16} color={palette.accent} />, title: frequencyLabel, sub: 'Hosting rhythm' } : null,
+                        ].filter(Boolean) as { icon: React.ReactNode; title: string; sub: string }[];
+                        return (
+                            <View style={{ flexDirection: 'row', gap: 6, marginBottom: 16 }}>
+                                {tiles.map((t) => (
+                                    <View key={t.title} style={{ flex: 1, backgroundColor: palette.card, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 4 }}>
+                                        {t.icon}
+                                        <View style={{ alignItems: 'center' }}>
+                                            <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink, textAlign: 'center' }} numberOfLines={1}>{t.title}</Text>
+                                            <Text style={{ ...type.micro, fontFamily: fonts.medium, color: palette.bodyText, textAlign: 'center' }} numberOfLines={1}>{t.sub}</Text>
+                                        </View>
+                                    </View>
+                                ))}
+                            </View>
+                        );
+                    })()}
+
+                    {/* Where / cooks / joined, in the same card style as When & Where on the event page */}
+                    {(() => {
+                        const iconBox = { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(194, 83, 39,0.12)' } as const;
+                        const eyebrow = { ...type.micro, fontFamily: fonts.bold, color: palette.accent, letterSpacing: 0.8, marginBottom: 2 } as const;
+                        const divider = <View style={{ height: 1, marginLeft: 52, backgroundColor: 'rgba(194, 83, 39,0.15)' }} />;
+                        // Hosts often type "Located behind ..."; drop that lead-in so it reads "Behind ...".
+                        const landmark = cookLandmark ? (() => { const t = String(cookLandmark).trim().replace(/^(located|situated)\s+/i, ''); return t.charAt(0).toUpperCase() + t.slice(1); })() : '';
+                        const rows: { icon: React.ReactNode; label: string; title: string; line?: string }[] = [
+                            { icon: <MapPin size={18} color={palette.accent} strokeWidth={2.25} />, label: 'WHERE', title: cookLocation || 'Ghana', line: cookLandmark ? (canSeeLandmark ? landmark : 'Exact spot shared once your booking is confirmed') : undefined },
+                            ...(specialties.length > 0 ? [{ icon: <Utensils size={18} color={palette.accent} strokeWidth={2.25} />, label: 'COOKS', title: specialties.join(' · ') }] : []),
+                            ...(!isNaN(joinedDate.getTime()) ? [{ icon: <Calendar size={18} color={palette.accent} strokeWidth={2.25} />, label: 'ON YENDIDII', title: `Joined ${format(joinedDate, 'MMMM yyyy')}` }] : []),
+                        ];
+                        return (
+                            <View style={{ backgroundColor: palette.card, borderRadius: 16, paddingHorizontal: 14, marginBottom: 20 }}>
+                                {rows.map((r, i) => (
+                                    <React.Fragment key={r.label}>
+                                        {i > 0 && divider}
+                                        <View style={{ paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                            <View style={iconBox}>{r.icon}</View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={eyebrow}>{r.label}</Text>
+                                                <Text style={{ ...type.cardTitleSmall, color: palette.ink }}>{r.title}</Text>
+                                                {!!r.line && <Text style={{ ...type.meta, fontFamily: fonts.medium, color: palette.bodyText }}>{r.line}</Text>}
+                                            </View>
+                                        </View>
+                                    </React.Fragment>
+                                ))}
+                            </View>
+                        );
+                    })()}
 
                     {/* Ask the host a question (not shown on your own kitchen) */}
                     {me !== id && (
@@ -301,7 +362,7 @@ export default function CookProfileScreen() {
                             disabled={openingChat}
                             activeOpacity={0.8}
                             accessibilityRole="button"
-                            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: palette.surface, borderRadius: 16, paddingVertical: 14, borderWidth: 1, borderColor: palette.accent, opacity: openingChat ? 0.6 : 1 }}
+                            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: palette.card, borderRadius: 16, paddingVertical: 14, borderWidth: 1, borderColor: palette.accent, marginBottom: 20, opacity: openingChat ? 0.6 : 1 }}
                         >
                             {openingChat ? <ActivityIndicator color={palette.accent} /> : <MessageCircle size={18} color={palette.accent} />}
                             <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>
@@ -310,81 +371,11 @@ export default function CookProfileScreen() {
                         </TouchableOpacity>
                     )}
 
-                    {/* Hospitality bar */}
-                    <View className="flex-row gap-2">
-                        {capacity ? (
-                            <View className="flex-1 bg-brand-surface rounded-xl p-2.5 items-center gap-1 shadow-sm">
-                                <Users size={20} color={palette.accent} fill={palette.accent} />
-                                <Text className="text-micro font-semibold text-brand-ink font-sans-semibold text-center">Max {capacity} Seats</Text>
-                                <Text className="text-micro text-brand-muted font-sans text-center">Per Gathering</Text>
-                            </View>
-                        ) : null}
-                        {frequencyLabel ? (
-                            <View className="flex-1 bg-brand-surface rounded-xl p-2.5 items-center gap-1 shadow-sm">
-                                <Clock size={20} color="#006A3C" />
-                                <Text className="text-micro font-semibold text-brand-ink font-sans-semibold text-center">{frequencyLabel}</Text>
-                                <Text className="text-micro text-brand-muted font-sans text-center">Hosting Rhythm</Text>
-                            </View>
-                        ) : null}
-                        <View className="flex-1 bg-brand-surface rounded-xl p-2.5 items-center gap-1 shadow-sm">
-                            <ChefHat size={20} color="#84523C" />
-                            <Text className="text-micro font-semibold text-brand-ink font-sans-semibold text-center">{cook.served_count || 0}+ Served</Text>
-                            <Text className="text-micro text-brand-muted font-sans text-center">{meals?.length || 0} {meals?.length === 1 ? 'Dish' : 'Dishes'}</Text>
-                        </View>
-                    </View>
-
-                    {/* About the Kitchen */}
-                    {cookBio && (
-                        <View className="bg-brand-surface rounded-2xl p-5 shadow-sm gap-4">
-                            <View className="flex-row items-center justify-between">
-                                <View className="flex-row items-center gap-2">
-                                    <ChefHat size={20} color={palette.accent} />
-                                    <Text className="text-card font-bold text-brand-ink font-sans-bold">About the Kitchen</Text>
-                                </View>
-                                {!isNaN(joinedDate.getTime()) && (
-                                    <View className="px-2 py-0.5 rounded-full bg-tertiary-fixed">
-                                        <Text className="text-micro font-semibold text-tertiary font-sans-semibold">Joined {format(joinedDate, 'MMM yyyy')}</Text>
-                                    </View>
-                                )}
-                            </View>
-                            <View className="gap-2">
-                                <Text className="text-body text-brand-muted leading-relaxed font-sans" numberOfLines={bioExpanded ? undefined : 3}>
-                                    {cookBio}
-                                </Text>
-                                {cookBio.length > 140 && (
-                                    <TouchableOpacity className="flex-row items-center gap-1 self-start active:opacity-75" onPress={() => setBioExpanded(!bioExpanded)}>
-                                        <Text className="text-body font-bold text-brand-accent font-sans-bold">{bioExpanded ? 'Read less' : 'Read more'}</Text>
-                                        {bioExpanded ? <ChevronUp size={14} color={palette.accent} /> : <ChevronDown size={14} color={palette.accent} />}
-                                    </TouchableOpacity>
-                                )}
-                            </View>
-
-                            {/* Find the kitchen card */}
-                            {cookLandmark && !canSeeLandmark && (
-                                <View className="bg-brand-canvas rounded-xl p-3 flex-row items-center gap-3">
-                                    <View className="w-9 h-9 rounded-full bg-tertiary/15 items-center justify-center">
-                                        <EyeOff size={18} color="#006A3C" />
-                                    </View>
-                                    <Text className="flex-1 text-body text-brand-muted font-sans">The exact landmark is shared once your booking is confirmed.</Text>
-                                </View>
-                            )}
-                            {cookLandmark && canSeeLandmark && (
-                                <View className="bg-brand-canvas rounded-xl p-3 flex-row items-center gap-3">
-                                    <View className="w-9 h-9 rounded-full bg-tertiary/15 items-center justify-center">
-                                        <Navigation size={18} color="#006A3C" fill="#006A3C" />
-                                    </View>
-                                    <View className="flex-1">
-                                        <Text className="text-micro text-tertiary uppercase font-bold tracking-wider font-sans-bold">Find the Kitchen</Text>
-                                        <Text className="text-body text-brand-ink font-semibold font-sans-semibold" numberOfLines={2}>Near: {cookLandmark}</Text>
-                                    </View>
-                                </View>
-                            )}
-                        </View>
-                    )}
-
                     {/* Upcoming Gatherings */}
                     {gatherings.length > 0 && (
-                        <View className="gap-4 pt-2">
+                        <>
+                        <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+                        <View style={{ gap: 16, marginBottom: 20 }}>
                             <SectionHeader inset={false} spacing={0} title="Upcoming Gatherings" subtitle="Join the table" badge={`${gatherings.length} Active`} />
 
                             {gatherings.map((g: any, idx: number) => {
@@ -396,14 +387,13 @@ export default function CookProfileScreen() {
                                 const total = remaining + booked;
                                 const almostFull = remaining > 0 && remaining <= Math.max(2, Math.ceil(total * 0.25));
                                 const soldOut = remaining === 0;
-                                const accent = idx % 2 === 0 ? palette.accent : '#006A3C';
-                                const accentText = idx % 2 === 0 ? 'text-brand-accent' : 'text-tertiary';
+                                const accent = palette.accent;
+                                const accentText = 'text-brand-accent';
 
                                 return (
-                                    <View key={g.id} className="bg-brand-surface rounded-2xl p-5 shadow-md gap-4 overflow-hidden">
-                                        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 6, backgroundColor: accent }} />
+                                    <View key={g.id} className="rounded-2xl p-5 gap-4 overflow-hidden" style={{ backgroundColor: palette.card }}>
 
-                                        <View className="flex-row items-start justify-between gap-3 pt-1">
+                                        <View className="flex-row items-start justify-between gap-3">
                                             <View className="flex-1 gap-0.5">
                                                 <View className="flex-row items-center gap-2">
                                                     <View className="flex-row items-center gap-1">
@@ -417,9 +407,10 @@ export default function CookProfileScreen() {
                                                     )}
                                                 </View>
                                                 <Text className="text-card font-bold text-brand-ink font-sans-bold">{g.title}</Text>
-                                                <View className="flex-row items-center gap-1.5 pt-0.5">
-                                                    <Calendar size={16} color={palette.muted} />
-                                                    <Text className="text-body text-brand-muted font-sans">{format(start, "EEE, MMM d '@' h:mm a")}</Text>
+                                                {/* Same date pill as the home feed cards */}
+                                                <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
+                                                    <Calendar size={14} color={palette.accent} strokeWidth={2.25} />
+                                                    <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: palette.ink }}>{format(start, "EEE, MMM d '•' h:mm a")}</Text>
                                                 </View>
                                             </View>
                                             <View className="items-end">
@@ -430,8 +421,8 @@ export default function CookProfileScreen() {
 
                                         {/* Menu highlights */}
                                         {g.description ? (
-                                            <View className="bg-brand-canvas rounded-xl p-3 gap-1.5">
-                                                <Text className="text-micro text-tertiary uppercase font-bold tracking-wider font-sans-bold">Menu Highlights</Text>
+                                            <View className="rounded-xl p-3 gap-1.5" style={{ backgroundColor: palette.surface }}>
+                                                <Text style={{ ...type.micro, fontFamily: fonts.bold, color: palette.accent, letterSpacing: 0.8 }}>MENU HIGHLIGHTS</Text>
                                                 <Text className="text-body text-brand-ink leading-snug font-sans" numberOfLines={4}>{g.description}</Text>
                                             </View>
                                         ) : null}
@@ -472,67 +463,12 @@ export default function CookProfileScreen() {
                                 );
                             })}
                         </View>
+                        </>
                     )}
 
-                    {/* Explore Menu */}
-                    <View className="gap-4 pt-2">
-                        <SectionHeader inset={false} spacing={0} title="Explore Menu" subtitle="Everything this kitchen is cooking" badge={menuMeals.length > 0 ? `${menuMeals.length} ${menuMeals.length === 1 ? 'Dish' : 'Dishes'}` : undefined} />
-
-                        {menuMeals.length > 0 ? (
-                            <View className="flex-row flex-wrap justify-between">
-                                {menuMeals.map((meal: any) => {
-                                    const isReady = meal.available;
-                                    const readyTime = meal.prep_time_minutes ? `${meal.prep_time_minutes}m` : 'Later';
-
-                                    return (
-                                        <View key={meal.id} className="w-[48%] mb-4">
-                                            <TouchableOpacity
-                                                activeOpacity={0.9}
-                                                onPress={() => router.push(`/listing/${meal.id}`)}
-                                                style={{ backgroundColor: palette.surface, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.15)' }}
-                                            >
-                                                <View className={`relative aspect-[4/3] bg-gray-100 ${!isReady ? 'opacity-80' : ''}`}>
-                                                    <Image
-                                                        source={{ uri: (meal.image && meal.image.includes(',') ? meal.image.split(',')[0].trim() : meal.image) || 'https://via.placeholder.com/300' }}
-                                                        className="w-full h-full object-cover"
-                                                    />
-                                                    {!isReady && (
-                                                        <View className="absolute inset-0 bg-black/40 items-center justify-center shadow-sm">
-                                                            <Text className="text-white text-body font-bold font-sans-bold px-2 text-center drop-shadow-md">Paused</Text>
-                                                        </View>
-                                                    )}
-                                                </View>
-                                                <View style={{ padding: 12, gap: 6 }}>
-                                                    <Text style={{ ...type.cardTitleSmall, color: palette.ink }} numberOfLines={2}>{meal.title}</Text>
-                                                    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>
-                                                        <Text style={{ ...type.card, fontFamily: fonts.extrabold, color: palette.accent }}>GH₵{meal.price}</Text>
-                                                        <Text style={{ ...type.micro, fontFamily: fonts.regular, color: palette.muted }}>/seat</Text>
-                                                    </View>
-                                                    {!isReady && (
-                                                        <Text style={{ ...type.micro, fontFamily: fonts.bold, color: palette.accent }}>
-                                                            🕒 Ready {readyTime}
-                                                        </Text>
-                                                    )}
-                                                </View>
-                                            </TouchableOpacity>
-                                        </View>
-                                    );
-                                })}
-                            </View>
-                        ) : (
-                            <View className="w-full items-center justify-center py-10 bg-brand-surface rounded-2xl">
-                                <Text className="text-brand-ink font-bold mb-2 font-sans-bold text-card">
-                                    {gatherings.length > 0 ? 'No other dishes yet' : 'No meals available'}
-                                </Text>
-                                <Text className="text-brand-muted text-body font-sans text-center px-6">
-                                    {gatherings.length > 0 ? 'Join an upcoming gathering above.' : "This cook hasn't added any meals to their menu yet."}
-                                </Text>
-                            </View>
-                        )}
-                    </View>
-
                     {/* Guest Reviews */}
-                    <View className="gap-4 pt-2">
+                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+                    <View style={{ gap: 16, marginBottom: 20 }}>
                         <SectionHeader inset={false} spacing={0} title="What Guests Are Saying" subtitle="Stories from the hearth" badge={cook.rating ? `★ ${cook.rating}` : undefined} />
 
                         {isReviewsLoading ? (
@@ -542,13 +478,13 @@ export default function CookProfileScreen() {
                         ) : visibleReviews && visibleReviews.length > 0 ? (
                             <>
                                 {visibleReviews.map((review: any, idx: number) => (
-                                    <View key={review.id} className="bg-brand-surface rounded-2xl p-4 shadow-sm gap-2">
+                                    <View key={review.id} className="rounded-2xl p-4 gap-2" style={{ backgroundColor: palette.card }}>
                                         <View className="flex-row items-center justify-between">
                                             <View className="flex-row items-center gap-3 flex-1">
                                                 {review.profiles?.avatar_url ? (
                                                     <Image source={{ uri: review.profiles.avatar_url }} className="w-9 h-9 rounded-full bg-gray-100" />
                                                 ) : (
-                                                    <View className={`w-9 h-9 rounded-full items-center justify-center ${idx % 2 === 0 ? 'bg-primary-container' : 'bg-tertiary'}`}>
+                                                    <View className={`w-9 h-9 rounded-full items-center justify-center ${idx % 2 === 0 ? 'bg-brand-accent' : 'bg-brand-ink'}`}>
                                                         <Text className="text-white font-bold font-sans-bold text-body">
                                                             {(review.profiles?.full_name || 'G')[0].toUpperCase()}
                                                         </Text>
@@ -586,7 +522,8 @@ export default function CookProfileScreen() {
                                 ))}
                                 {(reviews?.length || 0) > 2 && (
                                     <TouchableOpacity
-                                        className="w-full h-11 rounded-2xl bg-brand-surface flex-row items-center justify-center gap-1 active:opacity-80"
+                                        className="w-full h-11 rounded-2xl flex-row items-center justify-center gap-1 active:opacity-80"
+                                        style={{ backgroundColor: palette.card }}
                                         onPress={() => setShowAllReviews(!showAllReviews)}
                                     >
                                         <Text className="text-body font-bold text-brand-accent font-sans-bold">
@@ -597,7 +534,7 @@ export default function CookProfileScreen() {
                                 )}
                             </>
                         ) : (
-                            <View className="py-6 items-center justify-center bg-brand-surface rounded-2xl">
+                            <View className="py-6 items-center justify-center rounded-2xl" style={{ backgroundColor: palette.card }}>
                                 <Text className="font-bold text-brand-ink text-card font-sans-bold mb-2">No reviews yet</Text>
                                 <Text className="text-brand-muted text-center font-sans">Be the first to order and leave a review.</Text>
                             </View>
@@ -606,7 +543,7 @@ export default function CookProfileScreen() {
 
                     {/* Kitchen story (from Kitchen Settings) */}
                     {!!cook.kitchen_story?.trim() && (
-                        <View className="bg-brand-surface rounded-2xl p-5 shadow-sm gap-3">
+                        <View className="rounded-2xl p-5 gap-3" style={{ backgroundColor: palette.card, marginBottom: 20 }}>
                             <View className="flex-row items-center gap-2">
                                 <ChefHat size={20} color={palette.accent} />
                                 <Text className="text-card font-bold text-brand-ink font-sans-bold">Our Kitchen Story</Text>
@@ -616,15 +553,29 @@ export default function CookProfileScreen() {
                     )}
 
                     {/* Kitchen Photos */}
-                    {photos.length > 1 && (
-                        <View className="gap-4 pt-2">
-                            <SectionHeader inset={false} spacing={0} title="Kitchen Photos" subtitle="Inside the kitchen" />
-                            <View className="flex-row flex-wrap gap-2">
+                    {photos.length > 0 && (
+                        <>
+                        <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 20 }} />
+                        <View style={{ gap: 16, marginBottom: 20 }}>
+                            <SectionHeader inset={false} spacing={0} title="Kitchen Photos" subtitle="Inside the kitchen" badge={photos.length > 1 ? `${photos.length} Photos` : undefined} />
+                            {/* Swipe through the photos; the row runs to the screen edges like the event page's photo row */}
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                decelerationRate="fast"
+                                snapToInterval={252}
+                                snapToAlignment="start"
+                                style={{ marginHorizontal: -20 }}
+                                contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
+                            >
                                 {photos.map((uri, i) => (
-                                    <Image key={i} source={{ uri }} style={{ width: '32%', aspectRatio: 1, borderRadius: 12 }} className="bg-gray-100" />
+                                    <View key={`${uri}-${i}`} style={{ width: 240, height: 170, borderRadius: 18, overflow: 'hidden', backgroundColor: '#F2DFD7' }}>
+                                        <Image source={{ uri }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                                    </View>
                                 ))}
-                            </View>
+                            </ScrollView>
                         </View>
+                        </>
                     )}
                 </View>
             </ScrollView>

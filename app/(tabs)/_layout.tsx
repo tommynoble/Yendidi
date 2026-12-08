@@ -12,6 +12,7 @@ import StoolIcon from '@/components/StoolIcon';
 import HutIcon from '@/components/HutIcon';
 import MessagesIcon from '@/components/MessagesIcon';
 import CountBadge from '@/components/CountBadge';
+import { usePendingReviews } from '@/lib/usePendingReviews';
 import ProfileOutlineIcon from '@/components/ProfileOutlineIcon';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
 import { palette } from '@/constants/theme';
@@ -33,6 +34,8 @@ export default function TabLayout() {
   const tabBarHeight = Platform.OS === 'android' ? s(10) + s(44) + insets.bottom : s(88);
   const isCookMode = useAppStore(state => state.isCookMode);
   const cartCount = useAppStore(state => state.cartItems.reduce((n, i) => n + (i.quantity || 1), 0));
+  // Guests only: a finished table they haven't reviewed puts a dot on the Seats icon (the reminder card is on that tab)
+  const reviewWaiting = usePendingReviews(!isCookMode).pending.length > 0;
   const currentUserId = useCurrentUserId();
   const { data: unreadChats = 0 } = useQuery({
     queryKey: ['unread-chats', currentUserId],
@@ -45,7 +48,7 @@ export default function TabLayout() {
   const { data: profileData } = useQuery({
     queryKey: ['profile', currentUserId],
     queryFn: async () => {
-      const { data } = await supabase.from('profiles').select('full_name, role, avatar_url').eq('id', currentUserId as string).single();
+      const { data } = await supabase.from('profiles').select('full_name, role, avatar_url, kitchen_image_url').eq('id', currentUserId as string).single();
       return data;
     },
     enabled: !!currentUserId,
@@ -110,11 +113,15 @@ export default function TabLayout() {
             <StoolIcon size={s(26)} color={color} strokeWidth={focused ? 1.9 : 1.4} />
             {/* Seats waiting in the cart, like a cart counter */}
             <CountBadge count={cartCount} top={-9} right={-16} />
+            {/* No cart count showing: a small dot means a finished table is waiting for a review */}
+            {!cartCount && reviewWaiting && (
+              <View pointerEvents="none" style={{ position: 'absolute', top: -2, right: -4, width: 9, height: 9, borderRadius: 4.5, backgroundColor: palette.accent, borderWidth: 1.5, borderColor: palette.canvas }} />
+            )}
           </View>
         )}
       <Text numberOfLines={1} style={{ color, fontSize: 10, fontWeight: focused ? '600' : '500', marginTop: 2 }}>{isCookMode ? 'Bookings' : 'Seats'}</Text>
     </View>
-  ), [isCookMode, cartCount]);
+  ), [isCookMode, cartCount, reviewWaiting]);
 
   const CartIcon = useCallback(({ color, focused }: { color: string; focused: boolean }) => (
     <View className="items-center justify-center" style={{ width: s(64) }}>

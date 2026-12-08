@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text } from 'react-native';
-import { Calendar, CheckCircle2, MapPin } from 'lucide-react-native';
+import { Calendar, CheckCircle2, MapPin, ShieldCheck } from 'lucide-react-native';
 import { TouchableOpacity } from 'react-native';
 import { palette, type } from '@/constants/theme';
 
@@ -21,17 +21,20 @@ type TimeLocationCardsProps = {
 
 // Two compact stacked cards: when, and where (Time & Location Cards_margin.svg).
 export default function TimeLocationCards({ dateTitle, timeLine, timeNote, locationTitle, locationTag, locationLine, locationNote, confirmed = false, onConfirmPress }: TimeLocationCardsProps) {
-    // One card holds both rows; a thin line, not a gap, separates when from where.
-    const card = { paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 10 } as const;
-    const iconBox = { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' } as const;
+    // One card holds both rows; a thin line, inset past the icons like iOS lists, separates when from where.
+    // Each row reads the same way: a small accent label (WHEN / WHERE), a bold line, then a softer detail line.
+    const card = { paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 } as const;
+    const iconBox = { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(194, 83, 39,0.12)' } as const;
+    const eyebrow = { ...type.micro, fontFamily: 'PlusJakartaSans_700Bold', color: palette.accent, letterSpacing: 0.8, marginBottom: 2 } as const;
 
     return (
-        <View style={{ backgroundColor: palette.surface, borderRadius: 16, paddingHorizontal: 12 }}>
+        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, paddingHorizontal: 14 }}>
             <View style={card}>
-                <View style={[iconBox, { backgroundColor: '#FFDBCE' }]}>
-                    <Calendar size={16} color="#370E00" />
+                <View style={iconBox}>
+                    <Calendar size={18} color={palette.accent} strokeWidth={2.25} />
                 </View>
                 <View style={{ flex: 1 }}>
+                    <Text style={eyebrow}>WHEN</Text>
                     <Text style={{ ...type.cardTitleSmall, color: palette.ink }}>{dateTitle}</Text>
                     {!!timeLine && <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_500Medium', color: palette.bodyText }}>{timeLine}</Text>}
                     {!!timeNote && <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_700Bold', color: palette.accent, marginTop: 1 }}>{timeNote}</Text>}
@@ -61,17 +64,26 @@ export default function TimeLocationCards({ dateTitle, timeLine, timeNote, locat
                 )}
             </View>
 
-            <View style={[card, { borderTopWidth: 1, borderTopColor: 'rgba(194, 83, 39,0.15)' }]}>
-                <View style={[iconBox, { backgroundColor: '#FFDBCE' }]}>
-                    <MapPin size={16} color="#370E00" />
+            {/* Divider starts after the icon column (40 icon + 12 gap) */}
+            <View style={{ height: 1, marginLeft: 52, backgroundColor: 'rgba(194, 83, 39,0.15)' }} />
+
+            <View style={card}>
+                <View style={iconBox}>
+                    <MapPin size={18} color={palette.accent} strokeWidth={2.25} />
                 </View>
                 <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_700Bold', color: palette.ink, flexShrink: 1 }} numberOfLines={1}>{locationTitle}</Text>
-                        {!!locationTag && <Text style={{ ...type.micro, color: '#944421' }}>{locationTag}</Text>}
-                    </View>
+                    <Text style={eyebrow}>WHERE</Text>
+                    <Text style={{ ...type.cardTitleSmall, color: palette.ink }} numberOfLines={1}>{locationTitle}</Text>
                     {!!locationLine && <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_500Medium', color: palette.bodyText }}>{locationLine}</Text>}
                     {!!locationNote && <Text style={{ ...type.micro, fontFamily: 'PlusJakartaSans_500Medium', color: palette.bodyText, marginTop: 1 }}>{locationNote}</Text>}
+                    {/* The home itself, on its own: what kind of place it is and that it was checked */}
+                    {!!locationTag && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 }}>
+                            <ShieldCheck size={13} color={palette.accent} strokeWidth={2.25} />
+                            <Text style={{ ...type.micro, fontFamily: 'PlusJakartaSans_700Bold', color: palette.accent }}>{locationTag}</Text>
+                            <Text style={{ ...type.micro, fontFamily: 'PlusJakartaSans_500Medium', color: palette.bodyText }}>· Checked and approved</Text>
+                        </View>
+                    )}
                 </View>
             </View>
         </View>

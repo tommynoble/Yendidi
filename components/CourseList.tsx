@@ -17,7 +17,7 @@ export type Course = {
 export default function CourseList({ courses }: { courses: Course[] }) {
     return (
         // One card for the whole menu; a thin line, not a gap, separates the courses. The featured course stands out by its dark number and brown title.
-        <View style={{ backgroundColor: palette.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 }}>
+        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 }}>
             {courses.map((c, i) => (
                 <View
                     key={`${c.title}-${i}`}

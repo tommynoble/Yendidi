@@ -5,12 +5,14 @@ import { palette, fonts } from '@/constants/theme';
 
 // The shared top area for the Kitchen-mode tabs (Bookings, Kitchen, Messages): a raised cream block with a title and a
 // subtitle, optional back button / action icons, and optional controls (like tabs) underneath. It handles the top inset itself.
-export default function ScreenHeader({ title, subtitle, left, right, children }: {
+export default function ScreenHeader({ title, subtitle, left, right, children, flat = false }: {
     title: string;
     subtitle?: string;
     left?: React.ReactNode;
     right?: React.ReactNode;
     children?: React.ReactNode;
+    /** no drop shadow under the block */
+    flat?: boolean;
 }) {
     const insets = useSafeAreaInsets();
 
@@ -25,9 +27,9 @@ export default function ScreenHeader({ title, subtitle, left, right, children }:
                 borderBottomColor: '#F3F4F6',
                 shadowColor: '#2D241E',
                 shadowOffset: { width: 0, height: 6 },
-                shadowOpacity: 0.22,
+                shadowOpacity: flat ? 0 : 0.22,
                 shadowRadius: 20,
-                elevation: 10,
+                elevation: flat ? 0 : 10,
                 zIndex: 10,
             }}
         >

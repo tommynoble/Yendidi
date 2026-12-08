@@ -6,6 +6,8 @@ export const palette = {
     canvas: '#F8E4DD',
     /** soft warm off-white — cards and light surfaces */
     surface: '#FBF5F2',
+    /** warm white — the info cards on the event and host pages (a touch lighter than surface, so cards lift off the pink) */
+    card: '#FDFAF8',
     /** deep brown — primary text and headings */
     ink: '#3D251E',
     /** burnt orange — buttons, links, icons, highlights */

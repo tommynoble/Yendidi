@@ -49,8 +49,8 @@ export default function SectionHeader({
                     <Text style={{ ...type.section, color: palette.ink }} numberOfLines={1}>{title}</Text>
                 </View>
                 {!!badge && (
-                    <View style={{ backgroundColor: 'rgba(194, 83, 39,0.12)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999 }}>
-                        <Text style={{ ...type.micro, color: palette.accent }} numberOfLines={1}>{badge}</Text>
+                    <View style={{ backgroundColor: palette.accent, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 9999 }}>
+                        <Text style={{ ...type.micro, fontFamily: fonts.bold, color: '#FFFFFF' }} numberOfLines={1}>{badge}</Text>
                     </View>
                 )}
                 {!badge && onActionPress && (

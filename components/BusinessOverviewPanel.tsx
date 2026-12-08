@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { palette, type, fonts } from '@/constants/theme';
 import { hostNetOf, PLATFORM_FEE_PERCENT } from '@/lib/earnings';
 import SectionHeader from '@/components/SectionHeader';
+import { Wallet, ChevronRight } from 'lucide-react-native';
 
 const PERIODS = ['7D', '30D', 'This Month', 'All Time'] as const;
 type Period = (typeof PERIODS)[number];
@@ -143,6 +144,24 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* Through to the payout page: account, schedule, statements and payout history */}
+          <TouchableOpacity
+            onPress={() => router.push('/payment-methods')}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Earnings and payouts"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: palette.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14, borderWidth: 1, borderColor: ACCENT_EDGE }}
+          >
+            <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.12)', alignItems: 'center', justifyContent: 'center' }}>
+              <Wallet size={20} color={palette.accent} strokeWidth={2.25} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>Earnings & Payouts</Text>
+              <Text style={{ ...type.meta, color: palette.inkSoft, marginTop: 1 }} numberOfLines={1}>Payout account, schedule and history</Text>
+            </View>
+            <ChevronRight size={18} color={palette.muted} />
+          </TouchableOpacity>
 
           {/* Key numbers */}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12, marginBottom: 6 }}>

@@ -7,7 +7,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
-import TasteProfileCard from '@/components/TasteProfileCard';
 import { loadPreferences, GuestPreferences } from '@/lib/preferencesOnboarding';
 import { PRIVATE_QUESTION_ID, GUEST_QUESTIONS } from '@/constants/guestQuestions';
 import { Sparkles } from 'lucide-react-native';
@@ -21,7 +20,7 @@ import { decode } from 'base64-arraybuffer';
 import { getDishImage } from '@/constants/Images';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
-import { palette } from '@/constants/theme';
+import { palette, type, fonts } from '@/constants/theme';
 import { tapMedium } from '@/lib/haptics';
 import Reveal from '@/components/Reveal';
 import { copyText, shareText } from '@/lib/clipboard';
@@ -51,8 +50,6 @@ const getTierInfo = (points: number) => {
     return { current, next, progress, pointsToNext, currentIndex };
 };
 
-// How much of the rewards card shows while it's collapsed.
-const REWARDS_PEEK_HEIGHT = 84;
 
 // The profile and settings page. `showBack` adds a back arrow, for when it opens as its own screen (Kitchen Mode's avatar).
 export default function ProfileScreen({ showBack = false }: { showBack?: boolean }) {
@@ -68,7 +65,6 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     const [loading, setLoading] = useState(!cachedProfile);
     // Collapsible sections: the activity counts and the rewards card. Both start collapsed to keep the page short.
     const [showStats, setShowStats] = useState(false);
-    const [showRewards, setShowRewards] = useState(false);
     const [showKitchen, setShowKitchen] = useState(false);
     const toggleSection = (set: React.Dispatch<React.SetStateAction<boolean>>) => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -118,6 +114,12 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
         ringSettle.setValue(0);
         Animated.timing(ringSettle, { toValue: 1, duration: 1300, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
     }, [ringSettle]));
+    const openMyProfile = () => { if (profile?.id) router.push(`/guest/${profile.id}`); };
+    // Coming back from your profile page: pick up a photo changed there
+    useFocusEffect(React.useCallback(() => {
+        const cached = getCachedProfileScreen();
+        if (cached?.profile?.avatar_url) setProfile((p: any) => (p && p.avatar_url !== cached.profile.avatar_url ? { ...p, avatar_url: cached.profile.avatar_url } : p));
+    }, []));
     const openAvatar = () => {
         if (!profile.avatar_url) { pickAvatar(); return; }
         setRingBusy(true);
@@ -230,6 +232,11 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             useNativeDriver: true,
         }).start();
         setIsFlipped(!isFlipped);
+    };
+
+    // The switch above the card picks a side directly, so nobody has to discover that the card flips.
+    const showCardSide = (back: boolean) => {
+        if (back !== isFlipped) toggleFlip();
     };
 
     const copyCode = async () => {
@@ -750,8 +757,8 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                         <View style={{ borderRadius: 24, overflow: 'hidden', padding: 17, flexDirection: 'row', alignItems: 'center', gap: 16 }}>
                             <View pointerEvents="none" style={{ position: 'absolute', top: -34, right: -30, width: 112, height: 112, borderRadius: 56, backgroundColor: '#FFEDE5', opacity: 0.7 }} />
                             <View>
-                            {/* Tap the photo to see it big (like other apps); the camera badge is the way to change it */}
-                            <TouchableOpacity onPress={openAvatar} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel={profile.avatar_url ? 'View profile photo' : 'Add profile photo'}>
+                            {/* Tap the photo to open your profile page (seeing and changing the photo lives there now) */}
+                            <TouchableOpacity onPress={openMyProfile} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Open your profile">
                                 <View style={{ width: 64, height: 64 }}>
                                     {/* The ring is its own layer so it can spin without turning the photo */}
                                     <Animated.View style={{ position: 'absolute', top: 0, left: 0, width: 64, height: 64, transform: [{ rotate: ringSpin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }, { rotate: ringSettle.interpolate({ inputRange: [0, 1], outputRange: ['-200deg', '0deg'] }) }] }}>
@@ -788,16 +795,6 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                     </View>
                                 </View>
                             </TouchableOpacity>
-                            <TouchableOpacity
-                                onPress={() => pickAvatar()}
-                                activeOpacity={0.8}
-                                accessibilityRole="button"
-                                accessibilityLabel="Change profile photo"
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                style={{ position: 'absolute', bottom: -2, right: -2, width: 24, height: 24, borderRadius: 12, backgroundColor: '#B85226', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}
-                            >
-                                <Camera size={11} color="white" />
-                            </TouchableOpacity>
                             </View>
 
                             <View className="flex-1">
@@ -806,9 +803,11 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         {profile.role === 'COOK' && profile.cook_application_status === 'approved' && isCookMode ? 'Kitchen host' : 'Guest member'}
                                     </Text>
                                 </View>
-                                <Text numberOfLines={2} style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 19, lineHeight: 24, color: palette.ink }}>
-                                    Welcome Back, {profile.full_name?.split(' ')[0] || 'Kojo'}
-                                </Text>
+                                <TouchableOpacity onPress={openMyProfile} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Open your profile">
+                                    <Text numberOfLines={2} style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 19, lineHeight: 24, color: palette.ink }}>
+                                        Welcome Back, {profile.full_name?.split(' ')[0] || 'Kojo'}
+                                    </Text>
+                                </TouchableOpacity>
 
                                 <TouchableOpacity
                                     className="flex-row items-center gap-1.5 mt-1.5"
@@ -820,6 +819,9 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                     </Text>
                                 </TouchableOpacity>
                             </View>
+                            <TouchableOpacity onPress={openMyProfile} hitSlop={{ top: 16, bottom: 16, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel="Open your profile" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(194, 83, 39,0.12)', alignItems: 'center', justifyContent: 'center' }}>
+                                <ChevronRight size={18} color={palette.accent} />
+                            </TouchableOpacity>
                         </View>
                     </View>
 
@@ -985,30 +987,37 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                         return (
                         <View className="mb-6">
                             <View className="flex-row justify-between items-end px-6 mb-3">
-                                <TouchableOpacity onPress={() => toggleSection(setShowRewards)} activeOpacity={0.8} accessibilityRole="button" accessibilityState={{ expanded: showRewards }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} className="flex-row items-center gap-1.5">
-                                    <Text className="text-card font-bold text-brand-ink font-sans-bold">
-                                        Rewards & Discounts
-                                    </Text>
-                                    {showRewards ? <ChevronUp size={18} color={palette.ink} /> : <ChevronDown size={18} color={palette.ink} />}
-                                </TouchableOpacity>
-                                <TouchableOpacity onPress={() => Alert.alert(
-                                    'Benefits',
-                                    `Earn 1 point per ₵1 spent. Root (0+), Sankofa (500+), Bonwire (1,500+), Obrempong (3,000+). Flip your card for a reward code.`
-                                )}>
-                                    <Text className="text-body font-semibold text-clay-primary font-sans-semibold">
-                                        View Benefits
-                                    </Text>
-                                </TouchableOpacity>
+                                <Text className="text-card font-bold text-brand-ink font-sans-bold">
+                                    Rewards & Discounts
+                                </Text>
                             </View>
 
-                            {/* Flidable Card Container */}
-                            {/* Closed: only the top of the card peeks out, fading into the page. Open: the whole card, tap to flip. */}
-                            <View className="mx-6" style={{ height: showRewards ? 256 : REWARDS_PEEK_HEIGHT, overflow: 'hidden', borderRadius: 24 }}>
+                            {/* Switch between the two sides of the card: clearer than tapping the card to flip it */}
+                            <View className="mx-6 mb-3" style={{ flexDirection: 'row', backgroundColor: palette.inkWash, borderRadius: 9999, padding: 4 }}>
+                                {[{ label: 'Your Tier', back: false }, { label: 'Reward Code', back: true }].map((opt) => {
+                                    const active = isFlipped === opt.back;
+                                    return (
+                                        <TouchableOpacity
+                                            key={opt.label}
+                                            onPress={() => showCardSide(opt.back)}
+                                            activeOpacity={0.85}
+                                            accessibilityRole="tab"
+                                            accessibilityState={{ selected: active }}
+                                            style={{ flex: 1, paddingVertical: 8, borderRadius: 9999, alignItems: 'center', backgroundColor: active ? palette.accent : 'transparent' }}
+                                        >
+                                            <Text style={{ ...type.meta, fontFamily: fonts.bold, color: active ? '#FFFFFF' : palette.muted }}>{opt.label}</Text>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
+
+                            {/* The card is always shown in full, and a little shorter than before. Tapping it still flips it. */}
+                            <View className="mx-6" style={{ height: 172, borderRadius: 24 }}>
                             <TouchableOpacity 
                                 activeOpacity={0.95} 
-                                onPress={showRewards ? toggleFlip : () => toggleSection(setShowRewards)}
-                                className="h-64"
-                                accessibilityLabel={showRewards ? 'Reward card. Tap to flip' : 'Show reward card'}
+                                onPress={toggleFlip}
+                                style={{ height: 172 }}
+                                accessibilityLabel={isFlipped ? 'Reward code. Tap to see your tier' : 'Your tier. Tap to see your reward code'}
                             >
                                 {/* FRONT SIDE */}
                                 <Animated.View 
@@ -1022,73 +1031,51 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         bottom: 0,
                                         backfaceVisibility: 'hidden'
                                     }}
-                                    className="bg-clay-primary p-5 rounded-3xl shadow-sm justify-between"
+                                    pointerEvents={isFlipped ? 'none' : 'auto'}
+                                    className="bg-clay-primary p-4 rounded-3xl shadow-sm justify-between"
                                 >
+                                    {/* Tier and points */}
                                     <View className="flex-row justify-between items-start">
                                         <View>
-                                            <Text className="text-micro font-bold text-white/70 uppercase tracking-widest">
-                                                Current Status
+                                            <Text style={{ ...type.micro, fontFamily: fonts.bold, color: 'rgba(255,255,255,0.9)', letterSpacing: 1.2 }}>
+                                                CURRENT STATUS
                                             </Text>
-                                            <Text className="text-hero font-bold text-white font-serif mt-0.5" style={{ fontFamily: 'PlusJakartaSans_700Bold' }}>
+                                            <Text style={{ fontFamily: fonts.bold, fontSize: 22, lineHeight: 28, color: '#FFFFFF', marginTop: 2 }}>
                                                 {tierInfo.current.label} Tier
                                             </Text>
                                         </View>
-                                        <View className="bg-brand-surface rounded-full px-3 py-1.5 flex-row items-center gap-1">
+                                        <View style={{ backgroundColor: palette.surface, borderRadius: 9999, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                             <Star size={12} color={palette.accent} fill={palette.accent} />
-                                            <Text className="text-clay-primary text-meta font-bold font-sans-bold">
+                                            <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent }}>
                                                 {(profile.loyalty_points || 0).toLocaleString()} pts
                                             </Text>
                                         </View>
                                     </View>
 
-                                    <View className="mt-2">
-                                        <View className="h-2 bg-brand-surface/20 rounded-full overflow-hidden">
-                                            <View style={{ width: `${tierInfo.progress}%` }} className="h-full bg-green-400 rounded-full" />
+                                    {/* Progress to the next tier: cream on the orange card (the old light green was hard to see) */}
+                                    <View>
+                                        <View style={{ height: 8, borderRadius: 9999, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' }}>
+                                            <View style={{ width: `${tierInfo.progress}%`, height: '100%', borderRadius: 9999, backgroundColor: palette.surface }} />
                                         </View>
-                                        <View className="flex-row justify-between items-center mt-2">
-                                            <Text className="text-micro text-white/80 font-sans">
-                                                {tierInfo.next ? `${tierInfo.pointsToNext} pts to Next Tier` : 'Highest Tier Reached'}
-                                            </Text>
-                                            <Text className="text-micro text-white/80 font-sans">
-                                                {tierInfo.next ? `${tierInfo.next.label} Tier Milestone` : '🎉'}
-                                            </Text>
-                                        </View>
+                                        <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: '#FFFFFF', marginTop: 6 }}>
+                                            {tierInfo.next ? `${tierInfo.pointsToNext} pts to ${tierInfo.next.label}` : 'Highest tier reached 🎉'}
+                                        </Text>
                                     </View>
 
-                                    <View className="flex-row justify-between items-center relative px-1 mt-4">
-                                        <View className="absolute left-6 right-6 top-[20px] h-[1px] bg-brand-surface/20" />
-                                        <View style={{ position: 'absolute', left: 24, width: `${(tierInfo.currentIndex / (LOYALTY_TIERS.length - 1)) * 100}%`, top: 20, height: 1 }} className="bg-green-400" />
-
+                                    {/* All four tiers on one line: done ones ticked, the current one in a cream pill */}
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                                         {LOYALTY_TIERS.map((tier, index) => {
                                             const done = index < tierInfo.currentIndex;
                                             const active = index === tierInfo.currentIndex;
                                             return (
-                                            <View key={tier.label} className="items-center z-10 flex-1">
-                                                <View
-                                                    className={`w-10 h-10 rounded-full border-2 items-center justify-center ${
-                                                        active
-                                                            ? 'bg-green-400 border-green-400'
-                                                            : done
-                                                                ? 'bg-clay-primary border-white'
-                                                                : 'bg-clay-primary border-white/40'
-                                                    }`}
-                                                >
-                                                    {active ? (
-                                                        <View className="w-3.5 h-3.5 rounded-full bg-green-400 items-center justify-center">
-                                                            <Check size={10} color="white" strokeWidth={4} />
-                                                        </View>
-                                                    ) : tier.label === 'Bonwire' ? (
-                                                        <Gem size={14} color={done ? 'white' : 'rgba(255,255,255,0.4)'} />
-                                                    ) : tier.label === 'Obrempong' ? (
-                                                        <Crown size={14} color={done ? 'white' : 'rgba(255,255,255,0.4)'} />
-                                                    ) : (
-                                                        <View className="w-2.5 h-2.5 rounded-full bg-brand-surface" />
-                                                    )}
+                                                <View key={tier.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: active ? 10 : 2, paddingVertical: 4, borderRadius: 9999, backgroundColor: active ? palette.surface : 'transparent' }}>
+                                                    {done && <Check size={11} color="#FFFFFF" strokeWidth={3} />}
+                                                    {!done && !active && tier.label === 'Bonwire' && <Gem size={11} color="rgba(255,255,255,0.75)" />}
+                                                    {!done && !active && tier.label === 'Obrempong' && <Crown size={11} color="rgba(255,255,255,0.75)" />}
+                                                    <Text style={{ ...type.micro, fontFamily: active ? fonts.bold : fonts.semibold, color: active ? palette.accent : done ? '#FFFFFF' : 'rgba(255,255,255,0.75)' }}>
+                                                        {tier.label}
+                                                    </Text>
                                                 </View>
-                                                <Text className={`text-micro mt-1.5 font-sans-medium ${active ? 'text-white font-bold' : 'text-white/60'}`}>
-                                                    {tier.label}
-                                                </Text>
-                                            </View>
                                             );
                                         })}
                                     </View>
@@ -1106,14 +1093,15 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         bottom: 0,
                                         backfaceVisibility: 'hidden'
                                     }}
-                                    className="bg-[#392E29] p-5 rounded-3xl shadow-sm justify-between border border-clay-primary/20"
+                                    pointerEvents={isFlipped ? 'auto' : 'none'}
+                                    className="bg-[#392E29] p-4 rounded-3xl shadow-sm justify-between border border-clay-primary/20"
                                 >
                                     <View className="flex-row justify-between items-start">
                                         <View>
-                                            <Text className="text-micro font-bold text-white/50 uppercase tracking-widest">
-                                                Tier Reward
+                                            <Text style={{ ...type.micro, fontFamily: fonts.bold, color: 'rgba(255,255,255,0.85)', letterSpacing: 1.2 }}>
+                                                TIER REWARD
                                             </Text>
-                                            <Text className="text-section font-bold text-white font-serif mt-0.5" style={{ fontFamily: 'PlusJakartaSans_700Bold' }}>
+                                            <Text style={{ fontFamily: fonts.bold, fontSize: 18, lineHeight: 24, color: '#FFFFFF', marginTop: 2 }}>
                                                 Sankofa Discount Code
                                             </Text>
                                         </View>
@@ -1124,13 +1112,13 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         </View>
                                     </View>
 
-                                    <View className="items-center my-2">
+                                    <View className="items-center">
                                         <TouchableOpacity 
                                             activeOpacity={0.8}
                                             onPress={(e) => { e.stopPropagation(); copyCode(); }}
-                                            className="bg-brand-ink border border-dashed border-clay-primary rounded-2xl px-6 py-4 items-center justify-center w-full"
+                                            className="bg-brand-ink border border-dashed border-clay-primary rounded-2xl px-6 py-2.5 items-center justify-center w-full"
                                         >
-                                            <Text className="text-hero font-bold text-white tracking-widest font-sans-bold">
+                                            <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: '#FFFFFF', letterSpacing: 3 }}>
                                                 SANKOFA20
                                             </Text>
                                             <Text className="text-clay-primary text-meta font-sans-medium mt-1">
@@ -1139,23 +1127,16 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         </TouchableOpacity>
                                     </View>
 
-                                    <View className="flex-row justify-between items-center mt-2 border-t border-white/10 pt-3">
-                                        <Text className="text-micro text-white/50 font-sans">
+                                    <View className="flex-row justify-between items-center border-t border-white/10 pt-2">
+                                        <Text style={{ ...type.micro, color: 'rgba(255,255,255,0.8)' }}>
                                             * Valid on next meal session
                                         </Text>
                                         <Text className="text-micro text-clay-primary font-sans-medium">
-                                            Tap card to flip back
+                                            Show it at checkout
                                         </Text>
                                     </View>
                                 </Animated.View>
                             </TouchableOpacity>
-                            {!showRewards && (
-                                <LinearGradient
-                                    pointerEvents="none"
-                                    colors={['rgba(248,228,221,0)', palette.canvas]}
-                                    style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 44 }}
-                                />
-                            )}
                             </View>
                         </View>
                         );
@@ -1165,8 +1146,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
 
 
                     <Reveal show={stage >= 3}>
-                    {/* Taste profile — the guest's public taste, plus their private dietary needs (only they and their hosts see those) */}
-                    {!isCookMode && <TasteProfileCard prefs={prefs} />}
+                    {/* The taste profile now lives on your profile page (tap the card at the top) */}
 
                     {/* Account Settings Section */}
                     <View style={{ marginBottom: 24 }}>
@@ -1190,10 +1170,11 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                             accessibilityRole={item.isSwitch ? 'switch' : 'button'}
                                             accessibilityLabel={item.title}
                                             accessibilityState={item.isSwitch ? { checked: notificationsEnabled } : undefined}
-                                            style={{ flexDirection: 'row', alignItems: 'center', padding: 14, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: 'rgba(242,223,213,0.7)' }}
+                                            style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 19, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: 'rgba(242,223,213,0.7)' }}
                                         >
-                                            <View style={{ width: 40, height: 40, borderRadius: 16, backgroundColor: look?.tile ?? '#FFF7F2', alignItems: 'center', justifyContent: 'center', marginRight: 14 }}>
-                                                <Icon size={item.id === 'kitchen-settings' ? 22 : 20} color={look?.tint ?? palette.accent} />
+                                            {/* one brand tile for every row, the same accent tint as the icon tiles on the event page */}
+                                            <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.12)', alignItems: 'center', justifyContent: 'center', marginRight: 14 }}>
+                                                <Icon size={item.id === 'kitchen-settings' ? 22 : 20} color={palette.accent} strokeWidth={2.25} />
                                             </View>
 
                                             <View className="flex-1 pr-2">
