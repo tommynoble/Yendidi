@@ -1,8 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
 
-// Fired by four Database Webhooks (orders/UPDATE, cook_applications/UPDATE,
-// meal_sessions/INSERT, messages/INSERT) configured in the Supabase dashboard — this is why
+// Fired by Database Webhooks (orders/UPDATE, cook_applications/UPDATE,
+// meal_sessions/INSERT, messages/INSERT, event_reminders/INSERT) configured in the Supabase dashboard — this is why
 // the payload shape is the generic { table, type, record, old_record } that
 // Supabase webhooks send, rather than something custom per caller.
 const supabase = createClient(
@@ -52,11 +52,13 @@ async function sendToUsers(userIds: string[], title: string, body: string, data:
     }
 }
 
-// "Sat 15 Nov at 7:00 pm", in Ghana time, for gatherings with a date.
-function formatEvent(d: Date): string {
+// "Sat 15 Nov at 7:00 pm" for gatherings with a date. `shown` is the host's own day and time from their host day, read as if
+// it were UTC and printed in UTC, so it comes out exactly as typed (3:00 PM in Arlington stays 3:00 PM for a guest in London).
+// Older listings with no host day fall back to Ghana time.
+function formatEvent(d: Date, shown: Date | null = null): string {
     return new Intl.DateTimeFormat('en-GB', {
-        weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Africa/Accra',
-    }).format(d).replace(',', ' at');
+        weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: shown ? 'UTC' : 'Africa/Accra',
+    }).format(shown ?? d).replace(',', ' at');
 }
 
 // Within this long of the start (or after it), a ready table means come now. Same rule as lib/booking.ts in the app.
@@ -65,9 +67,9 @@ const COME_NOW_WITHIN_MS = 3 * 60 * 60 * 1000;
 // Banner wording for an order changing status. Short title, then who and what. Dine-in wording (guests eat at the host's home),
 // sentence case, no app name. A gathering with a date says "see you on..." until it is close. Keep in step with
 // orderNotificationCopy in lib/notificationFeed.ts.
-function orderCopy(status: string, host: string, dish: string, eventAt: Date | null): { title: string; body: string } | null {
+function orderCopy(status: string, host: string, dish: string, eventAt: Date | null, shownAt: Date | null = null): { title: string; body: string } | null {
     const later = !!eventAt && eventAt.getTime() - Date.now() > COME_NOW_WITHIN_MS;
-    const when = eventAt ? formatEvent(eventAt) : '';
+    const when = eventAt ? formatEvent(eventAt, shownAt) : '';
     switch (status) {
         case 'Accepted':
             return eventAt
@@ -81,20 +83,37 @@ function orderCopy(status: string, host: string, dish: string, eventAt: Date | n
             return later
                 ? { title: 'Everything is ready', body: `${host} has everything ready for ${dish}. See you ${when}.` }
                 : { title: 'Your table is ready', body: `${host} has ${dish} ready for you. Head over when you can.` };
-        case 'Completed': return { title: 'Order completed', body: `Thanks for dining with ${host}. Hope you loved the ${dish}.` };
+        case 'Completed': return { title: `How was ${dish}?`, body: `Thanks for dining with ${host}. Tap to rate your table.` };
         case 'Declined': return { title: 'Order declined', body: `${host} couldn't host your order for ${dish} this time.` };
         case 'Cancelled': return { title: 'Order cancelled', body: `Your order for ${dish} with ${host} was cancelled.` };
         default: return null;
     }
 }
 
+// A cancelled booking, by why it was cancelled. Keep in step with cancelledNotificationCopy in lib/notificationFeed.ts.
+// A refund amount in the booking's own currency ("$40.00" for a US event). Same symbols as lib/countries.ts in the app.
+function money(amount: number, currency: string | null): string {
+    const code = (currency || 'GHS').toUpperCase();
+    const symbol: Record<string, string> = { GHS: '₵', USD: '$', GBP: '£' };
+    return `${symbol[code] ?? `${code} `}${amount.toFixed(2)}`;
+}
+
+function cancelCopy(reason: string | null, refundStatus: string | null, amount: number, host: string, dish: string, currency: string | null = null): { title: string; body: string } {
+    const refund = refundStatus === 'pending' || refundStatus === 'processing' || refundStatus === 'sent'
+        ? ` A full refund of ${money(amount, currency)} is on its way.`
+        : refundStatus === 'not_needed' ? " You weren't charged." : '';
+    if (reason === 'host_no_reply') return { title: 'Booking expired', body: `${host} didn't confirm your seat for ${dish} in time.${refund}` };
+    if (reason === 'host_declined') return { title: 'Booking declined', body: `${host} couldn't host you for ${dish} this time.${refund}` };
+    return { title: 'Booking cancelled', body: `Your booking for ${dish} with ${host} was cancelled.${refund}` };
+}
+
 // Host, dish and gathering time for the banner. Falls back to generic words so a lookup problem never stops the notification.
-async function orderContext(orderId: string): Promise<{ host: string; dish: string; eventAt: Date | null }> {
-    const fallback = { host: 'Your host', dish: 'your dish', eventAt: null as Date | null };
+async function orderContext(orderId: string): Promise<{ host: string; dish: string; eventAt: Date | null; shownAt: Date | null }> {
+    const fallback = { host: 'Your host', dish: 'your dish', eventAt: null as Date | null, shownAt: null as Date | null };
     try {
         const { data } = await supabase
             .from('orders')
-            .select('profiles:cook_id (full_name, kitchen_name), order_items ( listings (title, order_deadline) )')
+            .select('profiles:cook_id (full_name, kitchen_name), order_items ( listings (title, order_deadline, cook_sessions (session_date, start_time)) )')
             .eq('id', orderId)
             .single();
         const first = (v: any) => (Array.isArray(v) ? v[0] : v);
@@ -105,13 +124,75 @@ async function orderContext(orderId: string): Promise<{ host: string; dish: stri
             .map((i) => new Date(first(i?.listings)?.order_deadline))
             .filter((d) => !isNaN(d.getTime()))
             .sort((a, b) => a.getTime() - b.getTime());
+        // The host's own clock for the event (see formatEvent)
+        const session = first(listing?.cook_sessions);
+        const shown = session?.session_date && session?.start_time ? new Date(`${session.session_date}T${String(session.start_time).slice(0, 8)}Z`) : null;
         return {
             host: host?.kitchen_name || host?.full_name || fallback.host,
             dish: listing?.title || fallback.dish,
             eventAt: times[0] ?? null,
+            shownAt: shown && !isNaN(shown.getTime()) ? shown : null,
         };
     } catch {
         return fallback;
+    }
+}
+
+// The time alone, e.g. "3:00 pm", on the host's own clock when we have it (see formatEvent).
+function formatTime(d: Date, shown: Date | null = null): string {
+    return new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: shown ? 'UTC' : 'Africa/Accra' }).format(shown ?? d);
+}
+
+// What a reminder is about: the event's name, host, real start and the host's own clock for it.
+async function listingContext(listingId: string): Promise<{ host: string; dish: string; eventAt: Date | null; shownAt: Date | null }> {
+    const fallback = { host: 'Your host', dish: 'your event', eventAt: null as Date | null, shownAt: null as Date | null };
+    try {
+        const { data } = await supabase
+            .from('listings')
+            .select('title, order_deadline, profiles:cook_id (full_name, kitchen_name), cook_sessions (session_date, start_time)')
+            .eq('id', listingId)
+            .single();
+        const first = (v: any) => (Array.isArray(v) ? v[0] : v);
+        const host = first(data?.profiles);
+        const session = first(data?.cook_sessions);
+        const eventAt = data?.order_deadline ? new Date(data.order_deadline) : null;
+        const shown = session?.session_date && session?.start_time ? new Date(`${session.session_date}T${String(session.start_time).slice(0, 8)}Z`) : null;
+        return {
+            host: host?.kitchen_name || host?.full_name || fallback.host,
+            dish: data?.title || fallback.dish,
+            eventAt: eventAt && !isNaN(eventAt.getTime()) ? eventAt : null,
+            shownAt: shown && !isNaN(shown.getTime()) ? shown : null,
+        };
+    } catch {
+        return fallback;
+    }
+}
+
+// Reminders queued by queue_event_reminders() (supabase/migrations/20261218100000_event_reminders.sql).
+async function sendReminder(r: { kind: string; user_id: string; listing_id: string; order_id: string | null }) {
+    const { host, dish, eventAt, shownAt } = await listingContext(r.listing_id);
+    if (!eventAt) return;
+    const when = formatEvent(eventAt, shownAt);
+    const time = formatTime(eventAt, shownAt);
+    if (r.kind === 'guest_24h') {
+        await sendToUsers([r.user_id], `Coming up: ${dish}`, `${host} is expecting you on ${when}. Your pass and directions are in the app.`, { openOrder: r.order_id });
+    } else if (r.kind === 'guest_3h') {
+        await sendToUsers([r.user_id], `Doors open at ${time}`, `${dish} with ${host}. Tap for your pass and directions.`, { openOrder: r.order_id });
+    } else if (r.kind === 'host_24h' || r.kind === 'host_3h') {
+        // Seats on confirmed bookings for this event
+        const { data: items } = await supabase
+            .from('order_items')
+            .select('quantity, orders!inner(status)')
+            .eq('listing_id', r.listing_id)
+            .in('orders.status', ['Accepted', 'Cooking', 'Ready']);
+        const seats = (items || []).reduce((n: number, i: { quantity: number | null }) => n + (i.quantity || 1), 0);
+        if (seats === 0) return;
+        const guests = `${seats} ${seats === 1 ? 'guest' : 'guests'}`;
+        if (r.kind === 'host_24h') {
+            await sendToUsers([r.user_id], `Coming up: ${dish}`, `${guests} booked for ${when}. Check their notes and allergies in Bookings.`, { openHostBookings: true });
+        } else {
+            await sendToUsers([r.user_id], `Guests arrive at ${time}`, `${guests} booked for ${dish}. Have a great event!`, { openHostBookings: true });
+        }
     }
 }
 
@@ -140,17 +221,29 @@ Deno.serve(async (req) => {
         const payload = await req.json();
         const { table, type, record, old_record } = payload;
 
-        if (table === 'orders' && type === 'UPDATE' && record.status !== old_record?.status) {
-            const { host, dish, eventAt } = await orderContext(record.id);
-            const copy = orderCopy(record.status, host, dish, eventAt);
+        // A booking now completes by itself after the dinner; a guest the host marked as a no-show isn't asked how it was.
+        if (table === 'orders' && type === 'UPDATE' && record.status !== old_record?.status && !(record.status === 'Completed' && record.no_show)) {
+            const { host, dish, eventAt, shownAt } = await orderContext(record.id);
+            const copy = record.status === 'Cancelled'
+                ? cancelCopy(record.cancellation_reason, record.refund_status, Number(record.refund_amount ?? record.total ?? 0), host, dish, record.currency ?? null)
+                : orderCopy(record.status, host, dish, eventAt, shownAt);
             if (copy) {
                 await sendToUsers([record.user_id], copy.title, copy.body, { orderId: record.id });
+            }
+            // The host let a request run out: a gentle nudge, so it doesn't happen again
+            if (record.status === 'Cancelled' && record.cancellation_reason === 'host_no_reply' && record.cook_id) {
+                await sendToUsers(
+                    [record.cook_id],
+                    'A booking request expired',
+                    `A booking for ${dish} expired because it wasn't accepted in time. The guest has been refunded and the seats are back on sale.`,
+                    { orderId: record.id }
+                );
             }
         }
 
         // A guest has booked: tell the host straight away, so they can accept it.
         if (table === 'orders' && type === 'INSERT' && record.cook_id) {
-            const { dish, eventAt } = await orderContext(record.id);
+            const { dish, eventAt, shownAt } = await orderContext(record.id);
             const { data: guest } = await supabase.from('profiles').select('full_name').eq('id', record.user_id).single();
             const { data: items } = await supabase.from('order_items').select('quantity').eq('order_id', record.id);
             const seats = (items || []).reduce((n: number, i: { quantity: number | null }) => n + (i.quantity || 1), 0) || 1;
@@ -158,9 +251,14 @@ Deno.serve(async (req) => {
             await sendToUsers(
                 [record.cook_id],
                 'New booking',
-                `${guestName} booked ${seats} ${seats === 1 ? 'seat' : 'seats'} for ${dish}${eventAt ? ` on ${formatEvent(eventAt)}` : ''}.`,
+                `${guestName} booked ${seats} ${seats === 1 ? 'seat' : 'seats'} for ${dish}${eventAt ? ` on ${formatEvent(eventAt, shownAt)}` : ''}.`,
                 { orderId: record.id }
             );
+        }
+
+        // An event reminder is due (24 hours or 3 hours before)
+        if (table === 'event_reminders' && type === 'INSERT') {
+            await sendReminder(record);
         }
 
         if (
