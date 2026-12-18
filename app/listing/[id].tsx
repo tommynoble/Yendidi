@@ -38,6 +38,8 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useAppStore } from '@/lib/store';
+import { confirmCartCurrency } from '@/lib/cartCurrency';
+import { formatMoney } from '@/lib/money';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getDishImage } from '@/constants/Images';
 import * as Location from 'expo-location';
@@ -48,17 +50,19 @@ import ShimmerImage from '@/components/ShimmerImage';
 import { SESSION_SERVING_CAP } from '@/lib/schedule';
 import { formatPotCountdown } from '@/lib/countdown';
 import TimeLocationCards from '@/components/TimeLocationCards';
-import { palette, type, fonts } from '@/constants/theme';
+import { palette, type, fonts, cardShadow } from '@/constants/theme';
 import { FREE_RESERVATIONS } from '@/lib/launchMode';
 import { tapSelect } from '@/lib/haptics';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
 import KitchenMap from '@/components/KitchenMap';
+import { bookingClosesAt } from '@/lib/eventTiming';
 import { REQUIRE_ID_TO_BOOK, canBook, idVerificationHref, setAfterIdGate } from '@/lib/idVerification';
 import SectionHeader from '@/components/SectionHeader';
 import CourseList, { Course } from '@/components/CourseList';
 import TableGuests from '@/components/TableGuests';
 import { useListingGuests } from '@/lib/useListingGuests';
 import GatheringNotes from '@/components/GatheringNotes';
+import { servingStyleOf } from '@/constants/servingStyles';
 import ReportSheet from '@/components/ReportSheet';
 import { format } from 'date-fns';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
@@ -303,6 +307,11 @@ export default function ListingDetailScreen() {
     }, [listing]);
 
     const deadlinePassed = !!listing?.order_deadline && new Date(listing.order_deadline).getTime() < now;
+    // No booking on the dinner's day: it closes at 11:59 PM the night before (the host preps the night before)
+    const bookingCloses = bookingClosesAt(listing?.order_deadline);
+    const bookingClosed = deadlinePassed || (!!bookingCloses && bookingCloses.getTime() <= now);
+    // The host paused new bookings, or cancelled the event (guests already booked can still open this page)
+    const notTakingBookings = listing?.is_active === false || !!listing?.cancelled_at;
     // "Event started" only means something if the pot actually filled — a
     // deadline that passed with the session still mostly empty is a
     // different, more honest state, not a success worth the same copy.
@@ -312,11 +321,13 @@ export default function ListingDetailScreen() {
 
     const handleAddToCart = async () => {
         if (!listing) return;
-        if (deadlinePassed) return;
+        if (bookingClosed || notTakingBookings) return;
         // A double tap must not run twice (it used to add the seats twice and open two checkouts).
         if (reserveLock.current) return;
         reserveLock.current = true;
         setTimeout(() => { reserveLock.current = false; }, 1500);
+        // A cart is paid in one currency: if it holds seats in another, ask before replacing them.
+        if (!(await confirmCartCurrency(listing.currency))) return;
         // Soft gate: browsing is free, but the first booking needs a verified ID (or "Maybe later" for now).
         if (REQUIRE_ID_TO_BOOK && !(await canBook())) {
             // After "Maybe later": add the seats and go straight to the cart to pay.
@@ -340,6 +351,7 @@ export default function ListingDetailScreen() {
             price: currentPrice,
             cookId: listing.cook_id,
             cookName: listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name || 'Host',
+            currency: listing.currency,
         }, quantity);
     };
 
@@ -645,15 +657,17 @@ export default function ListingDetailScreen() {
                     {(() => {
                         const where = (listing.location_text || cookApp?.location || listing.profiles?.location || '').split(',')[0].trim();
                         const courseCount = [listing.drinks, listing.starter, listing.main_dish, listing.sides_dessert].filter((v) => (v || '').trim()).length;
+                        // The serving style, when the host picked one, replaces the generic line under the menu box
+                        const serving = servingStyleOf(listing.serving_style);
                         const highlights = [
                             { icon: <MapPin size={16} color={palette.accent} />, title: where || 'Local gathering', sub: 'In their home' },
-                            { icon: <Utensils size={16} color={palette.accent} />, title: courseCount > 0 ? `${courseCount}-Course Menu` : 'Home-cooked', sub: courseCount > 0 ? 'Set by host' : 'By your host' },
+                            { icon: <Utensils size={16} color={palette.accent} />, title: courseCount > 0 ? `${courseCount}-Course Menu` : 'Home-cooked', sub: serving ? serving.label : courseCount > 0 ? 'Set by host' : 'By your host' },
                             { icon: <Shield size={16} color={palette.accent} />, title: 'Verified Host', sub: 'Checked by us' },
                         ];
                         return (
                             <View style={{ flexDirection: 'row', gap: 6, marginBottom: 16 }}>
                                 {highlights.map((h) => (
-                                    <View key={h.title} style={{ flex: 1, backgroundColor: '#FDFAF8', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 4 }}>
+                                    <View key={h.title} style={{ ...cardShadow, flex: 1, backgroundColor: '#FDFAF8', borderRadius: 12, paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 4 }}>
                                         {h.icon}
                                         <View style={{ alignItems: 'center' }}>
                                             <Text style={{ ...type.meta, fontFamily: 'PlusJakartaSans_600SemiBold', color: palette.ink, textAlign: 'center' }} numberOfLines={1}>{h.title}</Text>
@@ -703,6 +717,7 @@ export default function ListingDetailScreen() {
                                         listingId={String(listing.id)}
                                         latitude={Number(listing.latitude)}
                                         longitude={Number(listing.longitude)}
+                                        publicPointMoved={!!listing.location_method}
                                         distanceLabel={distanceKm != null ? distanceLabel : null}
                                         fallbackArea={hostLocation}
                                     />
@@ -737,7 +752,7 @@ export default function ListingDetailScreen() {
                                 <>
                                     <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
                                     <SectionHeader inset={false} title="On the Table" subtitle="The menu for this gathering" extraBottom={12} />
-                                    <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16, marginBottom: 20 }}>
+                                    <View style={{ ...cardShadow, backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16, marginBottom: 20 }}>
                                         <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
                                             The host hasn't shared the menu yet. You can ask them once you've booked.
                                         </Text>
@@ -792,7 +807,7 @@ export default function ListingDetailScreen() {
                                             guests={confirmedGuests.slice(0, 5).map((g) => ({ name: g.name, avatarUrl: g.avatarUrl, role: `${g.seats} seat${g.seats === 1 ? '' : 's'}` }))}
                                         />
                                     ) : (
-                                        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16 }}>
+                                        <View style={{ ...cardShadow, backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16 }}>
                                             <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
                                                 {seatsClaimed > 0
                                                     ? 'Guests appear here once the host has confirmed their booking.'
@@ -816,11 +831,11 @@ export default function ListingDetailScreen() {
                                 <SectionHeader
                                     inset={false}
                                     title="Gathering Notes"
-                                    subtitle="Atmosphere and dietary details to know before you come"
+                                    subtitle="How it's served, extras and dietary details to know before you come"
                                     extraBottom={12}
                                 />
                                 <View style={{ marginBottom: 20 }}>
-                                    <GatheringNotes atmosphere={atmosphere} dietary={dietary} />
+                                    <GatheringNotes atmosphere={atmosphere} dietary={dietary} servingStyle={listing.serving_style} />
                                 </View>
                             </>
                         );
@@ -977,14 +992,14 @@ export default function ListingDetailScreen() {
                                 elevation: 5
                             }}
                             onPress={handleAddToCart}
-                            disabled={!listing.available || deadlinePassed || listing.portions_available === 0}
+                            disabled={!listing.available || bookingClosed || notTakingBookings || listing.portions_available === 0}
                             activeOpacity={0.9}
                         >
                             <Text style={{ ...type.card, fontFamily: fonts.extrabold, color: 'white' }}>
-                                {deadlinePassed ? 'Orders Closed' : listing.portions_available === 0 ? 'Fully booked' : 'Reserve seats'}
+                                {listing.cancelled_at ? 'Event cancelled' : deadlinePassed ? 'Orders Closed' : listing.is_active === false ? 'Not taking bookings' : bookingClosed ? 'Booking closed' : listing.portions_available === 0 ? 'Fully booked' : 'Reserve seats'}
                             </Text>
                             <Text style={{ ...type.micro, color: 'rgba(255,255,255,0.85)', marginTop: 2 }}>
-                                {FREE_RESERVATIONS ? 'Free during launch' : `Total GHS ${(currentPrice * quantity).toFixed(2)}`}
+                                {FREE_RESERVATIONS ? 'Free during launch' : `Total ${formatMoney(currentPrice * quantity, listing.currency, 2)}`}
                             </Text>
                         </TouchableOpacity>
                     </>

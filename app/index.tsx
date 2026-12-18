@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { hasPrimedPermissions } from '@/lib/permissionsOnboarding';
+import { markAppOpen } from '@/lib/notificationTap';
 
 // Entry route: works out where the user belongs and redirects there straight away. It draws nothing itself. The intro
 // video is a layer over the whole app (components/IntroOverlay, mounted in app/_layout.tsx), so the destination screen
@@ -19,8 +20,24 @@ export default function Index() {
                 router.replace('/onboarding/community');
                 return;
             }
+            // Signed in but never gave a name (closed the app on the name step): ask for it before anything else.
+            // Only when the check really says "no name"; a network error lets them in as before.
+            try {
+                const { data: { session } } = await supabase.auth.getSession();
+                if (session?.user) {
+                    const { data, error } = await supabase.from('profiles').select('full_name').eq('id', session.user.id).maybeSingle();
+                    if (!error && !String(data?.full_name ?? '').trim()) {
+                        router.replace('/login?step=name');
+                        return;
+                    }
+                }
+            } catch {
+                // fall through to the app
+            }
             const primed = await hasPrimedPermissions();
             router.replace(primed ? '/(tabs)' : '/onboarding/permissions');
+            // A notification tapped to open the app now opens on top of Home (lib/notificationTap.ts)
+            if (primed) markAppOpen(router);
         };
 
         // Last-resort safety net only: if the session check hangs (e.g. a slow network refreshing an expired token), treat

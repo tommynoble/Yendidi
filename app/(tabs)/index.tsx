@@ -15,6 +15,7 @@ import { useCurrentUserId } from '@/lib/useCurrentUserId';
 import { useNotificationFeed } from '@/lib/notificationFeed';
 import { tapSelect } from '@/lib/haptics';
 import { earliestEventAt, displayStatusFor, countdownLabel, formatEventShort } from '@/lib/booking';
+import { settleBookings } from '@/lib/completeBookings';
 import { useCurrentCity, formatLocationLabel } from '@/lib/useCurrentCity';
 import { formatDistanceToNow, format, parseISO } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
@@ -44,6 +45,8 @@ import { HOST_DAY_SELECT, eventDay, forGuests, isPastEvent } from '@/lib/eventTi
 import ShimmerBox from '@/components/ShimmerBox';
 import ShimmerImage from '@/components/ShimmerImage';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
+import { formatMoney, formatTotals, sumByCurrency } from '@/lib/money';
+import { currencyForCountry } from '@/lib/countries';
 
 const width = CONTENT_W;
 
@@ -133,9 +136,8 @@ const getStatusText = (status: string, eventAt: Date | null = null) => {
     if (shown === 'Accepted') return `Confirmed • ${countdownLabel(eventAt)} • ${formatEventShort(eventAt)}`;
   }
   switch (shown) {
-    case 'Accepted': return 'Order accepted';
-    case 'Cooking': return 'Preparing your meal';
-    case 'Ready': return 'Your table is ready';
+    case 'Accepted': return 'Booking confirmed';
+    case 'Ready': return eventAt && eventAt.getTime() > Date.now() ? `Doors open soon • ${formatEventShort(eventAt)}` : 'Doors are open • Head over now';
     case 'Completed': return 'Enjoy your meal!';
     default: return 'Processing';
   }
@@ -148,7 +150,7 @@ export default function HomeScreen() {
   const storeName = useAppStore(state => state.userName);
   const cartItems = useAppStore(state => state.cartItems);
   const cartCount = cartItems.reduce((sum, ci) => sum + ci.quantity, 0);
-  const { data: currentCity } = useCurrentCity(!isCookMode);
+  const { data: currentCity, isLoading: isCityLoading } = useCurrentCity(!isCookMode);
   const queryClient = useQueryClient();
   const currentUserId = useCurrentUserId();
   const { unreadCount: unreadNotifications } = useNotificationFeed();
@@ -303,6 +305,7 @@ export default function HomeScreen() {
     queryKey: ['active-order'],
     queryFn: async () => {
       if (!user || isCookMode) return null; // Don't fetch eater orders in cook mode
+      await settleBookings(); // a dinner that ended hours ago shouldn't still show as active
       const { data } = await supabase
         .from('orders')
         .select(`*, order_items(listings(title, image, order_deadline, profiles(full_name)))`)
@@ -485,21 +488,27 @@ export default function HomeScreen() {
     queryFn: async () => {
       if (!user) return null;
 
-      const { data: orders, error } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('cook_id', user.id);
+      const [{ data: orders, error }, { data: me }] = await Promise.all([
+        supabase.from('orders').select('*').eq('cook_id', user.id),
+        supabase.from('profiles').select('country_code').eq('id', user.id).maybeSingle(),
+      ]);
+      // The host's own currency (their kitchen country) leads the revenue figure; other currencies are listed after it.
+      const ownCurrency = currencyForCountry((me as any)?.country_code);
 
       if (error) throw error;
-      if (!orders) return { revenue: 0, activeNow: 0, todayOrders: 0, completedCount: 0, totalCount: 0 };
+      if (!orders) return { revenue: 0, revenueByCurrency: {}, ownCurrency, activeNow: 0, todayOrders: 0, completedCount: 0, totalCount: 0 };
 
       const completedOrders = orders.filter(o => o.status === 'Completed');
       const activeOrdersList = orders.filter(o => ['New', 'Accepted', 'Cooking', 'Ready'].includes(o.status));
       const revenue = completedOrders.reduce((sum, o) => sum + Number(o.total || 0), 0);
+      // Cedis and pounds are never added together: one total per currency.
+      const revenueByCurrency = sumByCurrency(completedOrders, o => Number(o.total || 0), o => o.currency);
       const uniqueCustomers = new Set(orders.map(o => o.user_id).filter(Boolean)).size;
 
       return {
         revenue,
+        revenueByCurrency,
+        ownCurrency,
         activeNow: activeOrdersList.length,
         todayOrders: uniqueCustomers,
         completedCount: completedOrders.length,
@@ -551,11 +560,13 @@ export default function HomeScreen() {
         .from('listings')
         .select(`*, ${HOST_DAY_SELECT}`)
         .eq('cook_id', user.id)
-        .or('archived.eq.false,archived.is.null');
+        // cancelled events are archived, but the host still sees them here, marked "Cancelled event"
+        .or('archived.eq.false,archived.is.null,cancelled_at.not.is.null');
       // Throw instead of returning [] so a failed load retries rather than showing "Create Your First Event" to a host who has events.
       if (error) throw error;
       // An event is past once its host day is over (older events without a host day use their order deadline).
-      const withPast = (data || []).map((l: any) => ({ ...l, isPast: isPastEvent(l), sortDay: eventDay(l) ?? '9999-12-31' }));
+      // A cancelled event is treated like a past one: faded, at the end, with "Host again".
+      const withPast = (data || []).map((l: any) => ({ ...l, isCancelled: !!l.cancelled_at, isPast: isPastEvent(l) || !!l.cancelled_at, sortDay: eventDay(l) ?? '9999-12-31' }));
       // Upcoming first (soonest first), past events at the end (most recent first).
       return withPast.sort((a: any, b: any) =>
         a.isPast !== b.isPast ? (a.isPast ? 1 : -1) : a.isPast ? b.sortDay.localeCompare(a.sortDay) : a.sortDay.localeCompare(b.sortDay));
@@ -577,6 +588,8 @@ export default function HomeScreen() {
   const chefStats = chefStatsData || {
     todayOrders: 0,
     revenue: 0,
+    revenueByCurrency: {} as Record<string, number>,
+    ownCurrency: undefined as string | undefined,
     activeNow: 0,
     completedCount: 0,
     totalCount: 0
@@ -796,16 +809,25 @@ export default function HomeScreen() {
             {/* Stats Cards */}
             <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 24, marginBottom: 20 }}>
               {[
-                { icon: TrendingUp, color: '#007A33', bg: '#F0FFF8', label: 'REVENUE', value: `₵${chefStats.revenue.toFixed(0)}` },
-                { icon: ClockIcon, color: palette.accent, bg: '#FFF1EC', label: 'ACTIVE', value: String(chefStats.activeNow) },
-                { icon: UsersIcon, color: '#0066CC', bg: '#EFF6FF', label: 'CUSTOMERS', value: String(chefStats.todayOrders) },
-              ].map(({ icon: Icon, color, bg, label, value }) => (
+                // Revenue in the host's own currency; anything earned in another currency (e.g. older cedi dinners for a
+                // host now in the UK) shows on a small line under it, never added in.
+                { icon: TrendingUp, color: '#007A33', bg: '#F0FFF8', label: 'REVENUE',
+                  value: formatMoney((chefStats.revenueByCurrency as any)[(chefStats.ownCurrency || 'GHS')] || 0, chefStats.ownCurrency, 0),
+                  extra: (() => {
+                    const others = { ...(chefStats.revenueByCurrency as Record<string, number>) };
+                    delete others[chefStats.ownCurrency || 'GHS'];
+                    return Object.values(others).some(v => v > 0) ? `+ ${formatTotals(others, undefined, 0)}` : '';
+                  })() },
+                { icon: ClockIcon, color: palette.accent, bg: '#FFF1EC', label: 'ACTIVE', value: String(chefStats.activeNow), extra: '' },
+                { icon: UsersIcon, color: '#0066CC', bg: '#EFF6FF', label: 'CUSTOMERS', value: String(chefStats.todayOrders), extra: '' },
+              ].map(({ icon: Icon, color, bg, label, value, extra }) => (
                 <View key={label} style={{ flex: 1, backgroundColor: '#F7EEE7', borderRadius: 20, padding: 14, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.18, shadowRadius: 10, elevation: 2, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                   <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
                     <Icon size={18} color={color} />
                   </View>
-                  <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 22, color: palette.ink, marginBottom: 2 }}>{value}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 22, color: palette.ink, marginBottom: 2 }}>{value}</Text>
                   <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 9, color: palette.muted, letterSpacing: 0.8, textTransform: 'uppercase' }}>{label}</Text>
+                  {!!extra && <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: palette.muted, marginTop: 3 }}>{extra}</Text>}
                 </View>
               ))}
             </View>
@@ -976,13 +998,13 @@ export default function HomeScreen() {
                     onPress={() => router.push(`/listing/${item.id}`)}
                     activeOpacity={0.85}
                   >
-                    {/* Past events: photo and details fade, the "Past event" pill stays at full strength */}
+                    {/* Past and cancelled events: photo and details fade, the "Past event" / "Cancelled event" pill stays at full strength */}
                     <View style={{ opacity: item.isPast ? 0.5 : 1 }}>
                     <Image source={getDishImage(item.title, item.image)} style={{ width: '100%', height: 120 }} contentFit="cover" />
                     <View style={{ padding: 12 }}>
                       <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: palette.ink, marginBottom: 4 }} numberOfLines={2}>{item.title}</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: palette.accent }}>₵{item.price}</Text>
+                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: palette.accent }}>{formatMoney(item.price, item.currency)}</Text>
                         {!item.isPast && <LiveBadge live={item.available !== false} />}
                       </View>
                     </View>
@@ -1002,8 +1024,8 @@ export default function HomeScreen() {
                     )}
                     {item.isPast && (
                       <View style={{ position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: '#3A2A24' }}>
-                        <ClockIcon size={11} color="#FFFFFF" />
-                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: '#FFFFFF' }}>Past event</Text>
+                        {item.isCancelled ? <X size={11} color="#FFFFFF" /> : <ClockIcon size={11} color="#FFFFFF" />}
+                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: '#FFFFFF' }}>{item.isCancelled ? 'Cancelled event' : 'Past event'}</Text>
                       </View>
                     )}
                   </TouchableOpacity>
@@ -1096,7 +1118,9 @@ export default function HomeScreen() {
               style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
             >
               <Text style={{ ...type.micro, fontSize: 10, lineHeight: 13, color: palette.muted, letterSpacing: 0.6, textTransform: 'uppercase', flexShrink: 1 }} numberOfLines={1}>
-                {currentCity || formatLocationLabel((profileData as any)?.location)}
+                {/* Where they are now, else their saved address, else (while the phone is still working it out) a holding
+                    line. Never a default city: people outside Accra used to see "ACCRA, GH" first. */}
+                {currentCity || formatLocationLabel((profileData as any)?.location) || (isCityLoading ? 'Finding your area' : 'Set your location')}
               </Text>
             </Pressable>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
@@ -1279,7 +1303,7 @@ export default function HomeScreen() {
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 15, color: palette.ink, marginBottom: 4 }} numberOfLines={2}>{item.title}</Text>
                         <Text style={{ fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, color: palette.muted }}>by {item.profiles?.full_name || 'Local Host'}</Text>
-                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: palette.accent, marginTop: 4 }}>₵{item.price}</Text>
+                        <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: palette.accent, marginTop: 4 }}>{formatMoney(item.price, item.currency)}</Text>
                       </View>
                     </TouchableOpacity>
                   ))}

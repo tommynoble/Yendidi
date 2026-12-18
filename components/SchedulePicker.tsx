@@ -1,11 +1,33 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
-import { Clock } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Clock } from 'lucide-react-native';
 import { addDays, differenceInCalendarDays, format } from 'date-fns';
 import { palette, type, fonts } from '@/constants/theme';
 import { MIN_GAP_DAYS, TIME_PRESETS, isTooCloseToExistingSessions } from '@/lib/schedule';
 
 const label = { ...type.micro, color: palette.accent, letterSpacing: 0.8, textTransform: 'uppercase' as const, marginBottom: 6 };
+
+// Every half hour from 6:00 AM to 11:30 PM, for "More times" (plain buttons: no native clock picker, so it works on every build)
+const ALL_TIMES = Array.from({ length: 36 }, (_, i) => {
+    const mins = 6 * 60 + i * 30;
+    const value = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+    return { value, label: format(new Date(`2000-01-01T${value}:00`), 'h:mm a') };
+});
+
+// The phone's own time zone, so the host knows the times are local: "London time (GMT)", "Accra time (GMT)", "GMT+1".
+function localZoneLabel(): string {
+    const offsetMin = -new Date().getTimezoneOffset();
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const abs = Math.abs(offsetMin);
+    const gmt = offsetMin === 0 ? 'GMT' : `GMT${sign}${Math.floor(abs / 60)}${abs % 60 ? `:${String(abs % 60).padStart(2, '0')}` : ''}`;
+    try {
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+        const city = zone.includes('/') ? zone.split('/').pop()!.replace(/_/g, ' ') : '';
+        return city ? `${city} time (${gmt})` : gmt;
+    } catch {
+        return gmt;
+    }
+}
 
 type Props = {
     date: Date | null;
@@ -37,6 +59,10 @@ export default function SchedulePicker({ date, time, onChangeDate, onChangeTime,
         return Array.from({ length: count }, (_, i) => addDays(today, i));
     }, [fallbackDates, maximumDate]);
 
+    // "More times" opens on its own when the chosen time isn't one of the quick picks
+    const [moreTimes, setMoreTimes] = useState(() => !!time && !TIME_PRESETS.some((t) => t.value === time));
+    const zone = useMemo(localZoneLabel, []);
+
     const key = (d: Date) => format(d, 'yyyy-MM-dd');
     const blockedOf = (d: Date) => !!existingSessions && isTooCloseToExistingSessions(d, existingSessions);
     const anyBlocked = days.some(blockedOf);
@@ -44,7 +70,7 @@ export default function SchedulePicker({ date, time, onChangeDate, onChangeTime,
     return (
         <View>
             <Text style={label}>Day</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 8 }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 8, paddingHorizontal: 4 }}>
                 {days.map((d, i) => {
                     const selected = !!date && key(date) === key(d);
                     const blocked = blockedOf(d);
@@ -73,8 +99,9 @@ export default function SchedulePicker({ date, time, onChangeDate, onChangeTime,
             )}
 
             <Text style={{ ...label, marginTop: 10 }}>Start time</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                {TIME_PRESETS.map((t) => {
+            <Text style={{ ...type.meta, color: palette.muted, marginBottom: 8 }}>In your local time: {zone}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                {(moreTimes ? ALL_TIMES : TIME_PRESETS).map((t) => {
                     const selected = time === t.value;
                     return (
                         <TouchableOpacity
@@ -90,6 +117,15 @@ export default function SchedulePicker({ date, time, onChangeDate, onChangeTime,
                     );
                 })}
             </View>
+            <TouchableOpacity
+                onPress={() => setMoreTimes((v) => !v)}
+                accessibilityRole="button"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginBottom: 16 }}
+            >
+                <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.accent }}>{moreTimes ? 'Fewer times' : 'More times'}</Text>
+                {moreTimes ? <ChevronUp size={14} color={palette.accent} /> : <ChevronDown size={14} color={palette.accent} />}
+            </TouchableOpacity>
         </View>
     );
 }

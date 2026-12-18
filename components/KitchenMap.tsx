@@ -9,7 +9,8 @@ import SectionHeader from '@/components/SectionHeader';
 import StoolIcon from '@/components/StoolIcon';
 import { supabase } from '@/lib/supabase';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
-import { palette, type, fonts } from '@/constants/theme';
+import { fuzzPoint, loadEventSpot } from '@/lib/eventLocation';
+import { palette, type, fonts, cardShadow } from '@/constants/theme';
 
 // Same statuses as a confirmed seat everywhere else (listing_guests, landmark access).
 const CONFIRMED_STATUSES = ['Accepted', 'Cooking', 'Ready', 'Completed'];
@@ -17,15 +18,7 @@ const AREA_RADIUS_M = 500;
 
 // Moves the point a fixed 150 to 350 m in a direction picked from the listing id, so the shaded circle never sits on the
 // real door: the same listing always gets the same shift (no "average the circles" trick), and the kitchen stays inside it.
-function approximate(lat: number, lng: number, seed: string) {
-    let h = 0;
-    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
-    const angle = ((Math.abs(h) % 360) * Math.PI) / 180;
-    const meters = 150 + (Math.abs(h >> 8) % 200);
-    const dLat = (meters * Math.cos(angle)) / 111_320;
-    const dLng = (meters * Math.sin(angle)) / (111_320 * Math.cos((lat * Math.PI) / 180));
-    return { latitude: lat + dLat, longitude: lng + dLng };
-}
+const approximate = fuzzPoint;
 
 // The kitchen on a small map, under When/Where on the event page.
 // Exact pin only for the host and guests with a confirmed seat. Everyone else sees a shaded area, like Airbnb, whatever the
@@ -82,11 +75,14 @@ function RadarSeat() {
     );
 }
 
-export default function KitchenMap({ hostId, listingId, latitude, longitude, distanceLabel, fallbackArea }: {
+export default function KitchenMap({ hostId, listingId, latitude, longitude, publicPointMoved = false, distanceLabel, fallbackArea }: {
     hostId: string;
     listingId: string;
     latitude: number;
     longitude: number;
+    /** true for events posted with the home / somewhere-else choice: the listing's point is already moved, and the exact
+     *  spot is in listing_locations (readable only by the host, booked guests and admins) */
+    publicPointMoved?: boolean;
     distanceLabel?: string | null;
     /** shown under the heading if the area can't be looked up (e.g. the listing's location text) */
     fallbackArea?: string | null;
@@ -109,14 +105,24 @@ export default function KitchenMap({ hostId, listingId, latitude, longitude, dis
         },
     });
 
-    const center = useMemo(
-        () => (exact ? { latitude, longitude } : approximate(latitude, longitude, listingId)),
-        [exact, latitude, longitude, listingId],
+    // The exact spot, for people allowed to see it. Newer events keep it privately; older ones have it on the listing.
+    const { data: privateSpot } = useQuery({
+        queryKey: ['event-exact-spot', listingId, me],
+        enabled: !!me && exact && publicPointMoved,
+        staleTime: 5 * 60 * 1000,
+        queryFn: () => loadEventSpot(listingId),
+    });
+    const exactPoint = publicPointMoved ? (privateSpot ? { latitude: privateSpot.latitude, longitude: privateSpot.longitude } : null) : { latitude, longitude };
+    const showExact = exact && !!exactPoint;
+    // Before booking: the shaded area. A newer event's public point is already moved, so it isn't moved twice.
+    const areaPoint = useMemo(
+        () => (publicPointMoved ? { latitude, longitude } : approximate(latitude, longitude, listingId)),
+        [publicPointMoved, latitude, longitude, listingId],
     );
-    const delta = exact ? 0.006 : 0.02;
+    const center = showExact && exactPoint ? exactPoint : areaPoint;
+    const delta = showExact ? 0.006 : 0.02;
 
     // One lookup per area, kept for the session: the district barely changes within ~100 m
-    const areaPoint = approximate(latitude, longitude, listingId);
     const { data: area } = useQuery({
         queryKey: ['kitchen-area', areaPoint.latitude.toFixed(3), areaPoint.longitude.toFixed(3)],
         staleTime: Infinity,
@@ -139,7 +145,7 @@ export default function KitchenMap({ hostId, listingId, latitude, longitude, dis
     const insets = useSafeAreaInsets();
 
     // What's drawn on both maps: the shaded area before booking, the seat icon on the exact spot after
-    const layers = exact ? (
+    const layers = showExact ? (
         <Marker coordinate={center} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges>
             <RadarSeat />
         </Marker>
@@ -150,12 +156,14 @@ export default function KitchenMap({ hostId, listingId, latitude, longitude, dis
     return (
         <View>
         <SectionHeader inset={false} title="Where You'll Be" subtitle={area || fallbackArea || undefined} extraBottom={12} />
+        {/* the shadow sits on an outer box: the card itself clips the map to its rounded corners, which would hide it */}
+        <View style={{ ...cardShadow, backgroundColor: palette.card, borderRadius: 16 }}>
         <View style={{ backgroundColor: palette.card, borderRadius: 16, overflow: 'hidden' }}>
             {/* A still picture of the map (scrolling it inside the page would fight the page's own scroll); tap opens it big */}
             <TouchableOpacity onPress={() => setFullOpen(true)} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel="Open the map">
                 <View pointerEvents="none" style={{ height: 180 }}>
                     <MapView
-                        key={exact ? 'exact' : 'area'}
+                        key={showExact ? 'exact' : 'area'}
                         provider={PROVIDER_DEFAULT}
                         style={{ flex: 1 }}
                         initialRegion={{ ...center, latitudeDelta: delta, longitudeDelta: delta }}
@@ -172,10 +180,14 @@ export default function KitchenMap({ hostId, listingId, latitude, longitude, dis
             </TouchableOpacity>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 }}>
-                {exact ? (
-                    <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink, flex: 1 }}>
-                        {distanceLabel ? `The kitchen · ${distanceLabel}` : 'The kitchen'}
-                    </Text>
+                {showExact ? (
+                    <View style={{ flex: 1 }}>
+                        <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink }}>
+                            {distanceLabel ? `The kitchen · ${distanceLabel}` : 'The kitchen'}
+                        </Text>
+                        {/* booked guests (and the host) see the full address */}
+                        {privateSpot?.full ? <Text style={{ ...type.meta, color: palette.bodyText, marginTop: 2 }}>{privateSpot.full}</Text> : null}
+                    </View>
                 ) : (
                     <>
                         <Lock size={14} color={palette.accent} />
@@ -186,6 +198,7 @@ export default function KitchenMap({ hostId, listingId, latitude, longitude, dis
                     </>
                 )}
             </View>
+        </View>
         </View>
 
         {/* The full-screen map, inside the app */}

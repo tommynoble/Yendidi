@@ -9,6 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/lib/supabase';
 import { formatDistanceToNow, format } from 'date-fns';
 import { palette, type, fonts } from '@/constants/theme';
+import { formatCardPrice } from '@/lib/money';
 import SectionHeader from '@/components/SectionHeader';
 import ReportSheet from '@/components/ReportSheet';
 import { openConversationWithHost } from '@/lib/messaging';
@@ -414,7 +415,7 @@ export default function CookProfileScreen() {
                                                 </View>
                                             </View>
                                             <View className="items-end">
-                                                <Text className="text-section font-bold text-brand-accent font-sans-bold">GH₵ {g.price}</Text>
+                                                <Text className="text-section font-bold text-brand-accent font-sans-bold">{formatCardPrice(g.price, g.currency)}</Text>
                                                 <Text className="text-micro text-brand-muted font-sans">per seat</Text>
                                             </View>
                                         </View>

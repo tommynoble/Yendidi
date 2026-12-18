@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet } from 'react-native';
 import { useSegments } from 'expo-router';
 import IntroVideoScreen from '@/components/IntroVideoScreen';
+import { launchedFromNotification } from '@/lib/notificationTap';
 
 // How long the app screen gets to draw its first frame (and start its queries) once it's open, before the intro lifts.
 const PAINT_GRACE_MS = 450;
@@ -12,7 +13,8 @@ const FADE_MS = 300;
 // navigated to its real first screen and had a moment to paint. So there is never a frame with nothing drawn.
 export default function IntroOverlay() {
     const segments = useSegments();
-    const [introDone, setIntroDone] = useState(false);
+    // Opened by tapping a notification: skip the video, the person came to see something specific
+    const [introDone, setIntroDone] = useState(() => launchedFromNotification());
     const [visible, setVisible] = useState(true);
     const opacity = useRef(new Animated.Value(1)).current;
 

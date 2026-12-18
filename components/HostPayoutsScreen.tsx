@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, TextInput, Share, TouchableOpacity, ScrollView, Alert, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { formatMoney } from '@/lib/money';
+import { currencyForCountry } from '@/lib/countries';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, Wallet, Mail, Pencil, Check, Clock, X, Info, TrendingUp, CalendarDays, Calendar, Zap, PieChart, FileText, BarChart3, ChevronRight } from 'lucide-react-native';
@@ -24,7 +26,6 @@ const SCHEDULES: { id: Schedule; title: string; sub: string; badge?: string; ico
     { id: 'on_request', title: 'On request', sub: 'Request a payout whenever you reach the minimum', icon: Zap },
 ];
 
-const money = (n: number) => `₵${n.toFixed(2)}`;
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 const payoutLook = (status: string) => {
@@ -38,6 +39,9 @@ export default function HostPayoutsScreen() {
     const router = useRouter();
     const [loading, setLoading] = useState(true);
     const [kitchenName, setKitchenName] = useState('');
+    // The host's own currency, from their kitchen's country (a US host sees $, not ₵)
+    const [ownCurrency, setOwnCurrency] = useState<string | null>(null);
+    const money = (n: number) => formatMoney(n, ownCurrency, 2);
     const [payoneerEmail, setPayoneerEmail] = useState<string | null>(null);
     const [payoneerInput, setPayoneerInput] = useState('');
     const [editingPayoneer, setEditingPayoneer] = useState(false);
@@ -60,7 +64,7 @@ export default function HostPayoutsScreen() {
             // Free launch seats take no money, so they never count as earnings.
             const completedQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed').or('payment_method.is.null,payment_method.neq.free');
             const [{ data: profile }, withDiscount, { data: payoutRows }] = await Promise.all([
-                supabase.from('profiles').select('payoneer_email, kitchen_name, full_name').eq('id', user.id).single(),
+                supabase.from('profiles').select('payoneer_email, kitchen_name, full_name, country_code').eq('id', user.id).single(),
                 completedQuery('id, total, discount_amount, payout_id, created_at'),
                 supabase.from('payouts').select('*').eq('cook_id', user.id).order('requested_at', { ascending: false }),
             ]);
@@ -68,6 +72,7 @@ export default function HostPayoutsScreen() {
 
             setPayoneerEmail(profile?.payoneer_email || null);
             setKitchenName(profile?.kitchen_name || profile?.full_name || '');
+            setOwnCurrency(currencyForCountry((profile as any)?.country_code));
 
             const orders = completedOrders || [];
             const keep = 1 - PLATFORM_FEE_PERCENT / 100;

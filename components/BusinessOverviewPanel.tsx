@@ -6,6 +6,8 @@ import { format, startOfMonth, subDays } from 'date-fns';
 import { supabase } from '@/lib/supabase';
 import { palette, type, fonts } from '@/constants/theme';
 import { hostNetOf, PLATFORM_FEE_PERCENT } from '@/lib/earnings';
+import { formatMoney, formatTotals, splitOwnCurrency, sumByCurrency } from '@/lib/money';
+import { currencyForCountry } from '@/lib/countries';
 import SectionHeader from '@/components/SectionHeader';
 import { Wallet, ChevronRight } from 'lucide-react-native';
 
@@ -35,19 +37,25 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
         .select(columns)
         .eq('cook_id', userId)
         .order('created_at', { ascending: false });
-      const orderColumns = 'id, total, status, payment_status, payout_id, created_at, profiles:user_id (full_name), order_items (quantity, listings (title))';
+      const orderColumns = 'id, total, currency, status, payment_status, payout_id, created_at, profiles:user_id (full_name), order_items (quantity, listings (title))';
       // discount_amount needs the server-priced-checkout database update; fall back to the old columns until it has been run.
       let ordersRes: any = await ordersQuery(`${orderColumns}, discount_amount`);
       if (ordersRes.error) ordersRes = await ordersQuery(orderColumns);
-      const [listingsRes] = await Promise.all([
+      const [listingsRes, meRes] = await Promise.all([
         supabase
           .from('listings')
-          .select('id, price, available')
+          .select('id, price, currency, available')
           .eq('cook_id', userId)
           .or('archived.eq.false,archived.is.null'),
+        supabase.from('profiles').select('country_code').eq('id', userId).maybeSingle(),
       ]);
       if (ordersRes.error) throw ordersRes.error;
-      return { orders: (ordersRes.data || []) as any[], listings: (listingsRes.data || []) as any[] };
+      return {
+        orders: (ordersRes.data || []) as any[],
+        listings: (listingsRes.data || []) as any[],
+        // the host's kitchen country decides which currency leads ("£45 + ₵637")
+        ownCurrency: currencyForCountry((meRes.data as any)?.country_code),
+      };
     },
     staleTime: 60 * 1000,
   });
@@ -60,12 +68,18 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
     const seatsOf = (o: any) => (o.order_items || []).reduce((n: number, i: any) => n + (i.quantity || 1), 0);
 
     const liveEvents = (data?.listings || []).filter(l => l.available !== false);
-    const avgPrice = liveEvents.length ? liveEvents.reduce((sum, l) => sum + Number(l.price || 0), 0) / liveEvents.length : 0;
+    // Average price per currency (an average of cedis and pounds together would mean nothing)
+    const priceSums = sumByCurrency(liveEvents, l => Number(l.price || 0), l => l.currency);
+    const priceCounts = sumByCurrency(liveEvents, () => 1, l => l.currency);
+    const avgPrice: Record<string, number> = {};
+    Object.keys(priceSums).forEach(code => { avgPrice[code] = priceSums[code] / priceCounts[code]; });
+    const netOf = (o: any) => hostNetOf(Number(o.total || 0), Number(o.discount_amount || 0));
 
     return {
-      net: completed.reduce((sum, o) => sum + hostNetOf(Number(o.total || 0), Number(o.discount_amount || 0)), 0),
+      // Money is kept per currency throughout: cedis and pounds are never added together.
+      net: sumByCurrency(completed, netOf, o => o.currency),
       // Everything completed and not yet paid out, whatever the period: it's what Withdraw can actually send.
-      available: orders.filter(o => o.status === 'Completed' && !o.payout_id).reduce((sum, o) => sum + hostNetOf(Number(o.total || 0), Number(o.discount_amount || 0)), 0),
+      available: sumByCurrency(orders.filter(o => o.status === 'Completed' && !o.payout_id), netOf, o => o.currency),
       guests: completed.reduce((n, o) => n + seatsOf(o), 0),
       orderCount: inPeriod.length,
       liveEvents: liveEvents.length,
@@ -79,7 +93,8 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
           guest: (profile?.full_name as string) || 'Guest',
           event: (listing?.title as string) || 'Event',
           seats: seatsOf(o),
-          net: hostNetOf(Number(o.total || 0), Number(o.discount_amount || 0)),
+          net: netOf(o),
+          currency: o.currency as string | undefined,
           done: o.status === 'Completed',
           date: format(new Date(o.created_at), 'MMM d, yyyy'),
         };
@@ -87,12 +102,15 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
     };
   }, [data, period]);
 
-  const money = (n: number) => `GH₵ ${n.toFixed(2)}`;
+  const own = data?.ownCurrency;
+  // Balances: own currency as the main figure, other currencies on a small line under it (never added together)
+  const net = splitOwnCurrency(stats.net, own, 2);
+  const available = splitOwnCurrency(stats.available, own, 2);
 
   const metrics = [
     { value: String(stats.guests), label: 'Guests hosted' },
     { value: String(stats.liveEvents), label: 'Live events' },
-    { value: stats.liveEvents ? money(stats.avgPrice) : '—', label: 'Avg. event price' },
+    { value: stats.liveEvents ? formatTotals(stats.avgPrice, own, 2, ' · ') : '—', label: 'Avg. event price' },
     { value: String(stats.orderCount), label: 'Bookings' },
   ];
 
@@ -124,7 +142,8 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
           {/* Earnings */}
           <View style={{ backgroundColor: '#FFF1EC', borderRadius: 22, padding: 18, marginBottom: 14, borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.45)', shadowColor: palette.ink, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.16, shadowRadius: 10, elevation: 2 }}>
             <Text style={{ ...type.micro, color: palette.accent, letterSpacing: 1 }}>NET EARNINGS · {period.toUpperCase()}</Text>
-            <Text style={{ fontFamily: fonts.bold, fontSize: 32, lineHeight: 40, color: palette.ink, marginTop: 4 }}>{money(stats.net)}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: fonts.bold, fontSize: 32, lineHeight: 40, color: palette.ink, marginTop: 4 }}>{net.main}</Text>
+            {!!net.others && <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...type.body, fontFamily: fonts.semibold, color: palette.muted, marginBottom: 4 }}>{net.others}</Text>}
             <Text style={{ ...type.meta, color: palette.inkSoft }}>After the {PLATFORM_FEE_PERCENT}% platform fee, completed orders only</Text>
 
             <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39,0.25)', marginVertical: 14 }} />
@@ -132,7 +151,8 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <View style={{ flex: 1, paddingRight: 12 }}>
                 <Text style={{ ...type.meta, color: palette.inkSoft }}>Available for payout</Text>
-                <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, marginTop: 2 }}>{money(stats.available)}</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink, marginTop: 2 }}>{available.main}</Text>
+                {!!available.others && <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.muted, marginTop: 1 }}>{available.others}</Text>}
               </View>
               <TouchableOpacity
                 onPress={() => router.push('/payment-methods')}
@@ -188,7 +208,7 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
                   <Text style={{ ...type.micro, color: palette.muted, marginTop: 3 }}>{r.date}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                  <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>{money(r.net)}</Text>
+                  <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>{formatMoney(r.net, r.currency, 2)}</Text>
                   <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 9999, backgroundColor: r.done ? '#F0FFF8' : '#FFF4E0', borderWidth: 1, borderColor: r.done ? '#B2DFCC' : '#F2D9A8' }}>
                     <Text style={{ ...type.micro, color: r.done ? '#006A3C' : '#9A5B00' }}>{r.done ? 'Completed' : 'Upcoming'}</Text>
                   </View>

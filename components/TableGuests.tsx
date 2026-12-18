@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Image } from '@/components/AppImage';
 import { Smile, ShieldCheck } from 'lucide-react-native';
-import { palette, type, fonts } from '@/constants/theme';
+import { palette, type, fonts, cardShadow } from '@/constants/theme';
 
 export type TableGuest = {
     name: string;
@@ -47,7 +47,7 @@ const initials = (name: string) =>
 // "Who's at the Table" card: seat counts, a row of guests, and a privacy note.
 export default function TableGuests({ guests, seatsClaimed, spacesWaiting, mood = 'Friendly crowd', onJoin, showHeader = true, awaitingSeats = 0 }: TableGuestsProps) {
     return (
-        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, padding: 14 }}>
+        <View style={{ ...cardShadow, backgroundColor: '#FDFAF8', borderRadius: 16, padding: 14 }}>
             {showHeader && (
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
                 <View style={{ flexShrink: 1 }}>

@@ -6,18 +6,27 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Flame, Utensils, Check, X, CookingPot, User, Star } from 'lucide-react-native';
+import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
 import ProcessLoader from '@/components/ProcessLoader';
 import { palette, type, fonts } from '@/constants/theme';
 import { openConversationWithGuest } from '@/lib/messaging';
-import { parseEventAt, bookingTiming, formatEventShort, formatEventHero, countdownLabel } from '@/lib/booking';
+import { parseEventAt, bookingTiming, formatEventShort, formatEventHero, countdownLabel, displayStatusFor, hasStarted, autoCompletesAt, CONFIRMED_STATUSES, replyBy, replyByLabel, cancelReasonLabel, refundLine } from '@/lib/booking';
+import { settleBookings } from '@/lib/completeBookings';
 import { format, formatDistanceToNow } from 'date-fns';
 import ScreenHeader from '@/components/ScreenHeader';
 import KitchenPotIcon from '@/components/KitchenPotIcon';
 import ReviewReminderCard from '@/components/ReviewReminderCard';
 import { usePendingReviews } from '@/lib/usePendingReviews';
+import { formatMoney } from '@/lib/money';
+
+// A booking's currency: the one saved on the booking, else its event's (a US event is in dollars, so no "₵" for it).
+const orderCurrency = (order: any): string | null => {
+    const items = Array.isArray(order?.order_items) ? order.order_items : [];
+    const listing = items[0]?.listings;
+    return order?.currency || (Array.isArray(listing) ? listing[0]?.currency : listing?.currency) || null;
+};
 
 // Types for our order structure
 type Order = {
@@ -31,6 +40,12 @@ type Order = {
     notes?: string | null;
     user_id?: string;
     cook_id?: string;
+    /** the host marked this guest as not coming (the booking still completes, but no review or points) */
+    no_show?: boolean;
+    /** set by the server: host_no_reply (expired), host_declined, guest_cancelled, cancelled */
+    cancellation_reason?: string | null;
+    refund_status?: string | null;
+    refund_amount?: number | null;
     order_items: {
         quantity: number;
         price_at_purchase?: number;
@@ -57,12 +72,6 @@ type Order = {
 
 const NO_ORDERS: Order[] = [];
 
-const NEXT_STATUS: Record<string, string> = {
-    'Accepted': 'Cooking',
-    'Cooking': 'Ready',
-    'Ready': 'Completed',
-};
-
 export default function OrdersScreen() {
     const router = useRouter();
     const { isCookMode, cartItems } = useAppStore();
@@ -80,6 +89,8 @@ export default function OrdersScreen() {
     const loadOrders = async (): Promise<Order[]> => {
             const user = await getLocalUser();
             if (!user) return [];
+            // Bookings whose dinner ended 4+ hours ago finish by themselves; make sure that has happened before showing them
+            await settleBookings();
 
             if (isCookMode) {
                 // Cook mode: fetch orders where I'm the cook
@@ -93,6 +104,7 @@ export default function OrdersScreen() {
                             listings (
                                 id,
                                 title,
+                                currency,
                                 image,
                                 order_deadline,
                                 profiles (
@@ -138,6 +150,7 @@ export default function OrdersScreen() {
                             listings (
                                 id,
                                 title,
+                                currency,
                                 image,
                                 order_deadline,
                                 profiles (
@@ -183,7 +196,7 @@ export default function OrdersScreen() {
     // Smart default for hosts: when nothing is waiting for a decision but seats are confirmed, open on Confirmed (and move there
     // right after the last pending request is accepted) so the prep cards are in front of them. A manual tap is never overridden.
     const hostPendingCount = orders.filter(o => o.status === 'New').length;
-    const hostConfirmedCount = orders.filter(o => ['Accepted', 'Cooking', 'Ready'].includes(o.status)).length;
+    const hostConfirmedCount = orders.filter(o => CONFIRMED_STATUSES.includes(o.status)).length;
     const lastHostPending = React.useRef<number | null>(null);
     useEffect(() => {
         if (!isCookMode || loading) return;
@@ -240,59 +253,69 @@ export default function OrdersScreen() {
     };
 
     const handleAccept = (orderId: string) => {
-        Alert.alert('Accept Booking', 'Confirm these seats and start preparing?', [
+        Alert.alert('Accept Booking', "Confirm these seats? That's all you need to do: the booking finishes by itself after the dinner.", [
             { text: 'Not Yet', style: 'cancel' },
             { text: 'Accept', onPress: () => updateOrderStatus(orderId, 'Accepted') },
         ]);
     };
 
     const handleReject = (orderId: string) => {
-        Alert.alert('Decline Booking', 'This booking is already paid. Declining cancels it, and the guest is not refunded automatically yet, so message them to sort it out. Decline anyway?', [
+        Alert.alert('Decline Booking', "Declining cancels this booking. The guest gets a full refund automatically and the seats go back on sale. Decline anyway?", [
             { text: 'Keep', style: 'cancel' },
             { text: 'Decline', style: 'destructive', onPress: () => updateOrderStatus(orderId, 'Cancelled') },
         ]);
     };
 
-    const handleAdvance = (orderId: string, currentStatus: string, eventAt?: Date | null) => {
-        const next = NEXT_STATUS[currentStatus];
-        if (!next) return;
-
-        if (next === 'Completed' && eventAt && eventAt.getTime() > Date.now()) {
-            Alert.alert('Not yet', `This gathering is on ${formatEventShort(eventAt)}. You can complete the booking once it has started.`);
+    // After the gathering has started the host can finish a booking early (it would finish by itself 4 hours after the start)
+    const handleCompleteNow = (orderId: string, eventAt: Date | null) => {
+        if (!hasStarted(eventAt)) {
+            Alert.alert('Not yet', eventAt ? `This gathering is on ${formatEventShort(eventAt)}. You can finish the booking once it has started.` : 'You can finish the booking once the gathering has started.');
             return;
         }
-
-        // A gathering that is still days away: "ready" would tell the guest to come now, so check first.
-        const farOff = !!eventAt && !bookingTiming(eventAt).comeNow;
-        const messages: Record<string, string> = {
-            'Cooking': farOff
-                ? `This gathering is on ${formatEventShort(eventAt as Date)}. Start cooking now?`
-                : 'Mark this order as cooking?',
-            'Ready': farOff
-                ? `This gathering is on ${formatEventShort(eventAt as Date)}. Marking it ready tells your guest their table is set. Do it on the day, or only if you're sure.`
-                : 'Let your guest know their table is ready?',
-            'Completed': 'Mark this order as completed?',
-        };
-
-        Alert.alert('Update Status', messages[next] || `Move to "${next}"?`, [
+        Alert.alert('Finish booking', 'Mark this booking as done? Your guest will be asked to leave a review.', [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Confirm', onPress: () => updateOrderStatus(orderId, next) },
+            { text: 'Finish', onPress: () => updateOrderStatus(orderId, 'Completed') },
+        ]);
+    };
+
+    // A guest who never came: the booking still finishes (the seat was held and paid for), but they aren't asked to review
+    const setNoShow = async (orderId: string, value: boolean) => {
+        setUpdatingId(orderId);
+        try {
+            const { error } = await supabase.from('orders').update({ no_show: value }).eq('id', orderId);
+            if (error) throw error;
+            fetchOrders();
+        } catch (err: any) {
+            Alert.alert("Couldn't update", err.message || 'Please try again.');
+        } finally {
+            setUpdatingId(null);
+        }
+    };
+
+    const handleNoShow = (orderId: string, guestName: string) => {
+        Alert.alert(`${guestName} didn't come?`, "We'll mark them as a no-show. Your payout isn't affected, and they won't be asked to review this table. You can undo this until the booking finishes.", [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Mark no-show', style: 'destructive', onPress: () => setNoShow(orderId, true) },
         ]);
     };
 
     const filteredOrders = orders.filter(order => {
         if (activeTab === 'pending') return order.status === 'New';
-        if (activeTab === 'confirmed') return ['Accepted', 'Cooking', 'Ready'].includes(order.status);
+        if (activeTab === 'confirmed') return CONFIRMED_STATUSES.includes(order.status);
         if (activeTab === 'topay') return false; // unpaid seats live in the cart, not in the orders list
-        if (activeTab === 'passes') return ['New', 'Accepted', 'Cooking', 'Ready'].includes(order.status);
+        if (activeTab === 'passes') return ['New', ...CONFIRMED_STATUSES].includes(order.status);
         return ['Completed', 'Cancelled'].includes(order.status);
     });
+
+    // The guest's pill: Awaiting host, Confirmed, Doors open, Completed (or Missed), Cancelled
+    const guestStatusLabel = (shown: string, noShow?: boolean, reason?: string | null) =>
+        shown === 'New' ? 'Awaiting host' : shown === 'Accepted' ? 'Confirmed' : shown === 'Ready' ? 'Doors open' : shown === 'Completed' && noShow ? 'Missed'
+            : shown === 'Cancelled' ? cancelReasonLabel(reason) : shown;
 
     const getStatusColor = (status: string) => {
         switch (status) {
             case 'New': return 'bg-blue-100 text-blue-800';
             case 'Accepted': return 'bg-yellow-100 text-yellow-800';
-            case 'Cooking': return 'bg-orange-100 text-orange-800';
             case 'Ready': return 'bg-green-100 text-green-800';
             case 'Completed': return 'bg-gray-100 text-gray-800';
             case 'Cancelled': return 'bg-red-100 text-red-800';
@@ -304,8 +327,8 @@ export default function OrdersScreen() {
         switch (status) {
             case 'New': return <Clock size={14} color="#1E40AF" />;
             case 'Accepted': return <KitchenPotIcon size={15} color="#854D0E" />;
-            case 'Cooking': return <Flame size={14} color="#9A3412" />;
-            case 'Ready': return <Utensils size={14} color="#166534" />;
+            case 'Ready': return <DoorOpen size={14} color="#166534" />;
+            case 'Missed': return <UserX size={14} color="#374151" />;
             case 'Completed': return <CheckCircle size={14} color="#374151" />;
             case 'Cancelled': return <XCircle size={14} color="#991B1B" />;
             default: return <Clock size={14} color="#374151" />;
@@ -334,12 +357,14 @@ export default function OrdersScreen() {
     }, [router]);
 
     // ---- COOK MODE BOOKING CARD ----
-    const bookingLook = (status: string) => {
-        switch (status) {
+    // The host's pill, by the same steps the guest sees (old Cooking / Ready bookings count as confirmed)
+    const bookingLook = (status: string, eventAt: Date | null, noShow?: boolean) => {
+        if (noShow) return { label: 'No-show', bg: palette.inkWash, border: 'rgba(86,66,59,0.2)', color: palette.inkSoft };
+        const shown = displayStatusFor(status, eventAt);
+        switch (shown) {
             case 'New': return { label: 'Needs your reply', bg: '#FFF4E0', border: '#F2D9A8', color: '#9A5B00' };
             case 'Accepted': return { label: 'Confirmed', bg: '#FFF1EC', border: 'rgba(194, 83, 39,0.35)', color: palette.accent };
-            case 'Cooking': return { label: 'Cooking', bg: '#FFF1EC', border: 'rgba(194, 83, 39,0.35)', color: palette.accent };
-            case 'Ready': return { label: 'Ready', bg: '#F0FFF8', border: '#B2DFCC', color: '#006A3C' };
+            case 'Ready': return { label: hasStarted(eventAt) ? 'Happening now' : 'Today', bg: '#F0FFF8', border: '#B2DFCC', color: '#006A3C' };
             case 'Completed': return { label: 'Completed', bg: '#F0FFF8', border: '#B2DFCC', color: '#006A3C' };
             case 'Cancelled': return { label: 'Declined', bg: '#FDEDED', border: '#F2C2C2', color: '#B3261E' };
             default: return { label: status, bg: palette.surface, border: palette.skeleton, color: palette.muted };
@@ -348,9 +373,11 @@ export default function OrdersScreen() {
 
     const renderCookOrderItem = useCallback(({ item }: { item: Order }) => {
         const isUpdating = updatingId === item.id;
-        const look = bookingLook(item.status);
         const first = item.order_items[0];
         const listing = first?.listings;
+        const eventAt = parseEventAt(listing?.order_deadline);
+        const look = bookingLook(item.status, eventAt, item.no_show);
+        const started = hasStarted(eventAt);
         const seats = item.order_items.reduce((n, oi) => n + (oi.quantity || 1), 0);
         const extra = item.order_items.length - 1;
         const guestName = item.eater?.full_name || 'Guest';
@@ -374,7 +401,7 @@ export default function OrdersScreen() {
                         <Text numberOfLines={1} style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>{guestName}</Text>
                         <Text numberOfLines={1} style={{ ...type.meta, color: palette.inkSoft, marginTop: 2 }}>{seatLabel} • {whenLabel}</Text>
                     </View>
-                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>{item.payment_method === 'free' ? 'Free' : `₵${Number(item.total).toFixed(2)}`}</Text>
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>{item.payment_method === 'free' ? 'Free' : formatMoney(item.total, orderCurrency(item), 2)}</Text>
                 </View>
 
                 {/* Event */}
@@ -405,7 +432,12 @@ export default function OrdersScreen() {
 
                 {item.status === 'New' && (
                     <Text style={{ ...type.meta, color: '#9A5B00', marginTop: 12 }}>
-                        Waiting for your reply · booked {formatDistanceToNow(new Date(item.created_at))} ago
+                        Booked {formatDistanceToNow(new Date(item.created_at))} ago · accept by {replyByLabel(replyBy(item.created_at, eventAt))} or it expires and the guest is refunded
+                    </Text>
+                )}
+                {item.status === 'Cancelled' && item.cancellation_reason === 'host_no_reply' && (
+                    <Text style={{ ...type.meta, color: palette.inkSoft, marginTop: 12 }}>
+                        Expired: it wasn't accepted in time. The guest was refunded and the seats went back on sale.
                     </Text>
                 )}
 
@@ -437,25 +469,54 @@ export default function OrdersScreen() {
                     </View>
                 )}
 
-                {/* Next step once confirmed */}
-                {['Accepted', 'Cooking', 'Ready'].includes(item.status) && (
-                    <TouchableOpacity
-                        onPress={() => handleAdvance(item.id, item.status, parseEventAt(listing?.order_deadline))}
-                        disabled={isUpdating}
-                        activeOpacity={0.85}
-                        accessibilityRole="button"
-                        style={{ marginTop: 14, paddingVertical: 13, borderRadius: 12, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: isUpdating ? 0.7 : 1 }}
-                    >
-                        {isUpdating ? (
-                            <ActivityIndicator size="small" color="white" />
-                        ) : (
-                            <>
-                                {item.status === 'Accepted' && <><CookingPot size={18} color="white" /><Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Start Cooking</Text></>}
-                                {item.status === 'Cooking' && <><CheckCircle size={18} color="white" /><Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Mark Ready</Text></>}
-                                {item.status === 'Ready' && <><Check size={18} color="white" /><Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Complete Booking</Text></>}
-                            </>
-                        )}
-                    </TouchableOpacity>
+                {/* Once confirmed there's nothing to do: the booking finishes by itself. After the start the host can finish it
+                    early or mark a guest who didn't come. */}
+                {CONFIRMED_STATUSES.includes(item.status) && (
+                    !started ? (
+                        <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.08)' }}>
+                            <Check size={16} color={palette.accent} strokeWidth={2.5} />
+                            <Text style={{ ...type.meta, color: palette.ink, flex: 1 }}>
+                                All set. This booking finishes by itself after the dinner{eventAt ? `, around ${format(autoCompletesAt(eventAt), 'h:mm a')} on ${format(eventAt, 'EEE, MMM d')}` : ''}.
+                            </Text>
+                        </View>
+                    ) : item.no_show ? (
+                        <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: palette.inkWash }}>
+                            <UserX size={16} color={palette.inkSoft} />
+                            <Text style={{ ...type.meta, color: palette.ink, flex: 1 }}>Marked as a no-show. They won't be asked to review.</Text>
+                            <TouchableOpacity onPress={() => setNoShow(item.id, false)} disabled={isUpdating} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button">
+                                {isUpdating ? <ActivityIndicator size="small" color={palette.accent} /> : <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent }}>Undo</Text>}
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
+                        <>
+                            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                                <TouchableOpacity
+                                    onPress={() => handleNoShow(item.id, guestName.split(' ')[0])}
+                                    disabled={isUpdating}
+                                    activeOpacity={0.8}
+                                    accessibilityRole="button"
+                                    style={{ flex: 1, paddingVertical: 13, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(61, 37, 30, 0.3)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                                >
+                                    <UserX size={16} color={palette.inkSoft} />
+                                    <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.inkSoft }}>No-show</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    onPress={() => handleCompleteNow(item.id, eventAt)}
+                                    disabled={isUpdating}
+                                    activeOpacity={0.85}
+                                    accessibilityRole="button"
+                                    style={{ flex: 1.5, paddingVertical: 13, borderRadius: 12, backgroundColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: isUpdating ? 0.7 : 1 }}
+                                >
+                                    {isUpdating ? <ActivityIndicator size="small" color="white" /> : <><Check size={18} color="white" /><Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Finish now</Text></>}
+                                </TouchableOpacity>
+                            </View>
+                            {!!eventAt && (
+                                <Text style={{ ...type.micro, color: palette.muted, marginTop: 8, textAlign: 'center' }}>
+                                    Finishes by itself at {format(autoCompletesAt(eventAt), 'h:mm a')}
+                                </Text>
+                            )}
+                        </>
+                    )
                 )}
 
                 {canMessage && (
@@ -473,7 +534,7 @@ export default function OrdersScreen() {
                 )}
             </View>
         );
-    }, [updatingId, handleReject, handleAccept, handleAdvance, handleMessageGuest]);
+    }, [updatingId, handleReject, handleAccept, handleCompleteNow, handleNoShow, handleMessageGuest]);
 
     // ---- EATER MODE ORDER CARD ----
     const renderEaterOrderItem = useCallback(({ item }: { item: Order }) => {
@@ -483,8 +544,9 @@ export default function OrdersScreen() {
         const otherItemsCount = item.order_items.length - 1;
         const eventAt = parseEventAt(listing?.order_deadline);
         const eventTiming = bookingTiming(eventAt);
-        // Booked for a day that is still some way off: it's "confirmed", whether or not the host has started preparing.
-        const confirmedForLater = !!eventAt && eventTiming.scheduled && !eventTiming.comeNow && ['Accepted', 'Cooking', 'Ready'].includes(item.status);
+        // What the guest sees: Confirmed until close to the start, then Doors open (set by the clock, not by the host)
+        const shown = displayStatusFor(item.status, eventAt);
+        const confirmedForLater = shown === 'Accepted';
 
         return (
             <TouchableOpacity
@@ -516,10 +578,10 @@ export default function OrdersScreen() {
                         </View>
                     </View>
 
-                    <View className={`px-2.5 py-1 rounded-full flex-row items-center gap-1 ${getStatusColor(item.status).split(' ')[0]}`}>
-                        {getStatusIcon(item.status)}
-                        <Text className={`text-xs font-bold font-sans-bold ${getStatusColor(item.status).split(' ')[1]}`}>
-                            {item.status}
+                    <View className={`px-2.5 py-1 rounded-full flex-row items-center gap-1 ${getStatusColor(item.no_show ? 'Missed' : shown).split(' ')[0]}`}>
+                        {getStatusIcon(item.no_show ? 'Missed' : shown)}
+                        <Text className={`text-xs font-bold font-sans-bold ${getStatusColor(item.no_show ? 'Missed' : shown).split(' ')[1]}`}>
+                            {guestStatusLabel(shown, item.no_show, item.cancellation_reason)}
                         </Text>
                     </View>
                 </View>
@@ -545,13 +607,16 @@ export default function OrdersScreen() {
                             </Text>
                         )}
                         <Text className="text-clay-primary font-bold font-sans-bold mt-1">
-                            {item.payment_method === 'free' ? 'Free' : `₵${item.total.toFixed(2)}`}
+                            {item.payment_method === 'free' ? 'Free' : formatMoney(item.total, orderCurrency(item), 2)}
                         </Text>
                         {item.payment_status === 'success' && (
                             <View className="flex-row items-center gap-1 mt-1">
                                 <CheckCircle size={12} color="#9B8B84" />
                                 <Text className="text-[10px] font-bold font-sans-bold" style={{ color: '#9B8B84' }}>{item.payment_method === 'free' ? 'No payment needed' : 'Paid'}</Text>
                             </View>
+                        )}
+                        {item.status === 'Cancelled' && !!refundLine(item.refund_status, item.refund_amount ?? item.total) && (
+                            <Text style={{ ...type.meta, color: palette.inkSoft, marginTop: 4 }}>{refundLine(item.refund_status, item.refund_amount ?? item.total)}</Text>
                         )}
                         {/* Already rated this event: say so, so nobody looks for a way to rate it again */}
                         {item.status === 'Completed' && !!listing?.id && myRatings[String(listing.id)] !== undefined && (
@@ -572,7 +637,8 @@ export default function OrdersScreen() {
                             <>
                                 <ActivityIndicator size="small" color="#D65A31" />
                                 <Text className="text-text-sub text-xs font-sans italic flex-1">
-                                    {eventAt ? `Waiting for host to confirm • ${formatEventShort(eventAt)}` : 'Waiting for cook to accept...'}
+                                    {/* The host has until this time to accept (lib/booking.ts replyBy); after that the booking expires and is refunded */}
+                                    {`The host has until ${replyByLabel(replyBy(item.created_at, eventAt))} to confirm your booking. If they don't, it's cancelled and you get a full refund.`}
                                 </Text>
                             </>
                         )}
@@ -580,35 +646,19 @@ export default function OrdersScreen() {
                             <>
                                 <Check size={16} color={palette.accent} />
                                 <Text className="text-xs font-bold font-sans-bold flex-1" style={{ color: palette.ink }}>
-                                    Confirmed • {formatEventShort(eventAt as Date)}
+                                    {eventAt ? `Confirmed • ${formatEventShort(eventAt)}` : 'Your host confirmed your booking'}
                                 </Text>
                             </>
                         )}
-                        {!confirmedForLater && item.status === 'Accepted' && (
+                        {shown === 'Ready' && (
                             <>
-                                <KitchenPotIcon size={18} color="#854D0E" />
-                                <Text className="text-yellow-700 text-xs font-bold font-sans-bold flex-1">
-                                    Your host accepted your booking!
-                                </Text>
-                            </>
-                        )}
-                        {!confirmedForLater && item.status === 'Cooking' && (
-                            <>
-                                <Flame size={16} color="#D65A31" />
-                                <Text className="text-clay-primary text-xs font-bold font-sans-bold flex-1">
-                                    Your food is being prepared!
-                                </Text>
-                            </>
-                        )}
-                        {!confirmedForLater && item.status === 'Ready' && (
-                            <>
-                                <Utensils size={16} color={palette.accent} />
+                                <DoorOpen size={16} color={palette.accent} />
                                 <Text className="text-xs font-bold font-sans-bold flex-1" style={{ color: palette.ink }}>
-                                    Your table is ready · Tap for directions
+                                    {eventTiming.isFuture ? 'Doors open soon · Tap for directions' : 'Doors are open · Tap for directions'}
                                 </Text>
                             </>
                         )}
-                        {!!eventAt && eventTiming.isFuture && ['New', 'Accepted', 'Cooking', 'Ready'].includes(item.status) && (
+                        {!!eventAt && eventTiming.isFuture && ['New', ...CONFIRMED_STATUSES].includes(item.status) && (
                             <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999, backgroundColor: 'rgba(194, 83, 39, 0.12)' }}>
                                 <Text className="text-xs font-bold font-sans-bold" style={{ color: '#9C3F12' }}>{countdownLabel(eventAt)}</Text>
                             </View>
@@ -630,7 +680,7 @@ export default function OrdersScreen() {
     const tabList = isCookMode
         ? [
             { key: 'pending', label: 'Pending', count: orders.filter(o => o.status === 'New').length },
-            { key: 'confirmed', label: 'Confirmed', count: orders.filter(o => ['Accepted', 'Cooking', 'Ready'].includes(o.status)).length },
+            { key: 'confirmed', label: 'Confirmed', count: orders.filter(o => CONFIRMED_STATUSES.includes(o.status)).length },
             { key: 'history', label: 'History', count: 0 },
         ]
         : [

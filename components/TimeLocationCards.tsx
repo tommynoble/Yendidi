@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import { Calendar, CheckCircle2, MapPin, ShieldCheck } from 'lucide-react-native';
 import { TouchableOpacity } from 'react-native';
-import { palette, type } from '@/constants/theme';
+import { palette, type, cardShadow } from '@/constants/theme';
 
 type TimeLocationCardsProps = {
     /** e.g. "Sunday, Nov 8" */
@@ -28,7 +28,7 @@ export default function TimeLocationCards({ dateTitle, timeLine, timeNote, locat
     const eyebrow = { ...type.micro, fontFamily: 'PlusJakartaSans_700Bold', color: palette.accent, letterSpacing: 0.8, marginBottom: 2 } as const;
 
     return (
-        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, paddingHorizontal: 14 }}>
+        <View style={{ ...cardShadow, backgroundColor: '#FDFAF8', borderRadius: 16, paddingHorizontal: 14 }}>
             <View style={card}>
                 <View style={iconBox}>
                     <Calendar size={18} color={palette.accent} strokeWidth={2.25} />

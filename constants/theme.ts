@@ -57,3 +57,14 @@ export const type = {
 } as const;
 
 export type TypeRole = keyof typeof type;
+
+// A soft shadow for the info cards on an event page (time & place, map, menu, guests, gathering notes, highlights), so
+// they lift gently off the page. Spread it into a card's style: { ...cardShadow, backgroundColor: ... }.
+// The card needs a background colour, and must not use overflow: 'hidden' (that clips the shadow on iPhone).
+export const cardShadow = {
+    shadowColor: '#2D241E',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 2,
+} as const;

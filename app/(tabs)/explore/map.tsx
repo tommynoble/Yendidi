@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabase';
 import * as Location from 'expo-location';
 import { palette, type, fonts } from '@/constants/theme';
 import { IS_TABLET } from '@/lib/layout';
+import { formatMoney } from '@/lib/money';
 import { HOST_DAY_SELECT, forGuests } from '@/lib/eventTiming';
 
 // iPad sizes for the "gatherings near you" rows; phones keep 78 and the theme's meta size.
@@ -42,6 +43,7 @@ type CookMarker = {
         id: string;
         title: string;
         price: number;
+        currency?: string | null;
         image: string | null;
         category: string | null;
         available: boolean;
@@ -106,7 +108,7 @@ function AndroidCookPin({ cook, isSelected, onPress }: { cook: CookMarker; isSel
                 </View>
                 {cook.listings[0]?.price !== undefined && (
                     <View style={{ marginTop: 4, backgroundColor: isSelected ? palette.accent : palette.ink, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, elevation: 3 }}>
-                        <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>₵{cook.listings[0].price}</Text>
+                        <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>{formatMoney(cook.listings[0].price, cook.listings[0].currency)}</Text>
                     </View>
                 )}
             </View>
@@ -184,6 +186,10 @@ export default function ExploreMapScreen() {
                 const { status } = await Location.requestForegroundPermissionsAsync();
                 if (status !== 'granted') return;
 
+                // The last known position is instant; then a fresh fix. The map only reads its starting region once, so
+                // it is moved to the person explicitly (below) instead of staying on Accra.
+                const quick = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 });
+                if (quick) setUserLocation({ latitude: quick.coords.latitude, longitude: quick.coords.longitude });
                 const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
                 setUserLocation({
                     latitude: loc.coords.latitude,
@@ -218,7 +224,7 @@ export default function ExploreMapScreen() {
             const cookIds = profiles.map(p => p.id);
             const { data: listings, error: listingErr } = await supabase
                 .from('listings')
-                .select(`id, cook_id, title, price, image, category, available, order_deadline, portions_available, ${HOST_DAY_SELECT}`)
+                .select(`id, cook_id, title, price, currency, image, category, available, order_deadline, portions_available, ${HOST_DAY_SELECT}`)
                 .in('cook_id', cookIds)
                 .eq('available', true);
 
@@ -293,9 +299,20 @@ export default function ExploreMapScreen() {
         const prices = cook.listings.map(l => l.price);
         const min = Math.min(...prices);
         const max = Math.max(...prices);
-        if (min === max) return `₵${min}`;
-        return `₵${min} - ₵${max}`;
+        // A host's dinners all share their kitchen's currency, so the first one speaks for the range.
+        const currency = cook.listings[0]?.currency;
+        if (min === max) return formatMoney(min, currency);
+        return `${formatMoney(min, currency)} - ${formatMoney(max, currency)}`;
     };
+
+    // With no pins to frame (the effect above), the map would sit on its Accra starting point even for someone in
+    // another country, so it moves to the person instead. Only once, so it never yanks the map while they look around.
+    const centredOnUser = useRef(false);
+    useEffect(() => {
+        if (!userLocation || !mapReady || isLoading || filteredCooks.length > 0 || centredOnUser.current) return;
+        centredOnUser.current = true;
+        mapRef.current?.animateToRegion({ ...userLocation, latitudeDelta: 0.06, longitudeDelta: 0.06 }, 450);
+    }, [userLocation, mapReady, isLoading, filteredCooks.length]);
 
     // Map region — center on user if available, otherwise Accra
     const initialRegion = useMemo(() => {
@@ -383,7 +400,7 @@ export default function ExploreMapScreen() {
                                 shadowRadius: 3,
                                 elevation: 3,
                             }}>
-                                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>₵{cook.listings[0].price}</Text>
+                                <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>{formatMoney(cook.listings[0].price, cook.listings[0].currency)}</Text>
                             </View>
                         )}
                     </View>

@@ -3,10 +3,11 @@ import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Lin
 import { Image } from '@/components/AppImage';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowLeft, MessageCircle, Phone, MapPin, Clock, Star, Check, ChefHat, Navigation, ShieldCheck, CreditCard, Package, Receipt, X, Utensils, Info, Flame, BadgeCheck, Calendar, CalendarCheck, Flame as FlameIcon, Home as HomeIcon, Ticket, ChevronDown, ChevronUp, ChevronRight, Share2 } from 'lucide-react-native';
+import { ArrowLeft, MessageCircle, Phone, MapPin, Clock, Star, Check, ChefHat, Navigation, ShieldCheck, CreditCard, Package, Receipt, X, Utensils, Info, Flame, BadgeCheck, Calendar, CalendarCheck, DoorOpen, Ticket, ChevronDown, ChevronUp, ChevronRight, Share2 } from 'lucide-react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
+import { loadEventSpot } from '@/lib/eventLocation';
 import { getLocalUser } from '@/lib/currentUser';
 import { getDishImage } from '@/constants/Images';
 import { palette, type, fonts } from '@/constants/theme';
@@ -18,17 +19,19 @@ import { format } from 'date-fns';
 import { openConversationWithHost } from '@/lib/messaging';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { REVIEW_DRAFT_PREFIX } from '@/lib/usePendingReviews';
-import { earliestEventAt, bookingTiming, displayStatusFor, tableReadyNow, formatEventHero, formatEventTime, formatEventSentence, countdownLabel } from '@/lib/booking';
+import { formatMoney } from '@/lib/money';
+import { earliestEventAt, bookingTiming, displayStatusFor, tableReadyNow, hasStarted, autoCompletesAt, replyBy, replyByLabel, refundLine, formatEventHero, formatEventTime, formatEventSentence, countdownLabel } from '@/lib/booking';
 
+// Placed -> Confirmed (the host's one tap) -> Doors open (by the clock, on the day) -> Completed (by itself after the dinner).
+// See lib/booking.ts. Older bookings that say Cooking or Ready are shown on these same steps.
 const STATUS_STEPS = [
-    { key: 'New', label: 'Order placed', icon: Ticket },
-    { key: 'Accepted', label: 'Order accepted', icon: KitchenPotIcon },
-    { key: 'Cooking', label: 'Cooking', icon: FlameIcon },
-    { key: 'Ready', label: 'Your table is ready', icon: HomeIcon },
+    { key: 'New', label: 'Booking placed', icon: Ticket },
+    { key: 'Accepted', label: 'Booking confirmed', icon: KitchenPotIcon },
+    { key: 'Ready', label: 'Doors open', icon: DoorOpen },
     { key: 'Completed', label: 'Enjoyed & completed', icon: Star },
 ];
 
-const STATUS_ORDER = ['New', 'Accepted', 'Cooking', 'Ready', 'Completed'];
+const STATUS_ORDER = ['New', 'Accepted', 'Ready', 'Completed'];
 
 // Same look as the other pages we've built: warm cards with a soft orange outline, peach icon tiles, light field fills.
 const CARD_BORDER = 'rgba(194, 83, 39, 0.22)';
@@ -114,7 +117,7 @@ function CardTitle({ icon: Icon, title, right, compact }: { icon?: any; title: s
 
 export default function OrderDetailScreen() {
     const router = useRouter();
-    const { id, rate } = useLocalSearchParams<{ id: string; rate?: string }>();
+    const { id, rate, steps } = useLocalSearchParams<{ id: string; rate?: string; steps?: string }>();
     const queryClient = useQueryClient();
     const [reviewModalVisible, setReviewModalVisible] = useState(false);
     // The review sheet has three steps: 1 = the stars, 2 = the public written review, 3 = an optional private note to the host
@@ -124,7 +127,8 @@ export default function OrderDetailScreen() {
     const [hostNote, setHostNote] = useState('');
     const [submittingReview, setSubmittingReview] = useState(false);
     const [openingChat, setOpeningChat] = useState(false);
-    const [showAllSteps, setShowAllSteps] = useState(false);
+    // Opened from an event reminder (?steps=open): show the whole timeline straight away, not just the current step
+    const [showAllSteps, setShowAllSteps] = useState(steps === 'open');
     const [receiptOpen, setReceiptOpen] = useState(false);
     const [passOpen, setPassOpen] = useState(false);
     const [policyOpen, setPolicyOpen] = useState(false);
@@ -146,10 +150,10 @@ export default function OrderDetailScreen() {
                             session_id,
                             title,
                             image,
-                            prep_time_minutes,
                             location_text,
                             portions_available,
                             order_deadline,
+                            currency,
                             profiles (
                                 id,
                                 full_name,
@@ -204,7 +208,7 @@ export default function OrderDetailScreen() {
         if (rateHandled.current || !rate || !order || existingReview === undefined) return;
         rateHandled.current = true;
         const n = Math.min(5, Math.max(1, Number(rate) || 0));
-        if (order.status === 'Completed' && !existingReview && n > 0) {
+        if (order.status === 'Completed' && !order.no_show && !existingReview && n > 0) {
             setReviewRating(n);
             setReviewModalVisible(true);
         }
@@ -220,17 +224,29 @@ export default function OrderDetailScreen() {
         enabled: !!order?.user_id,
     });
 
-    // Some listings keep their date on the host day (cook_sessions) and have no date of their own: read it from there so it still shows.
+    // The day and time exactly as the host set them on their host day (cook_sessions), e.g. "2026-12-27T15:00:00".
+    // That's the clock at the event, so a guest whose phone is in another time zone still sees 3:00 PM, not their own
+    // clock's 8:00 PM. Older listings with no date of their own also read their date from here.
     const sessionId = order?.order_items?.[0]?.listings?.session_id as string | undefined;
-    const { data: sessionWhen } = useQuery({
-        queryKey: ['order-session', sessionId],
+    const { data: hostClock } = useQuery({
+        queryKey: ['order-session-clock', sessionId],
         queryFn: async () => {
             const { data } = await supabase.from('cook_sessions').select('session_date, start_time').eq('id', sessionId as string).maybeSingle();
             if (!data) return null;
-            const d = new Date(`${data.session_date}T${String(data.start_time).slice(0, 8)}`);
-            return isNaN(d.getTime()) ? null : d.toISOString();
+            const clock = `${data.session_date}T${String(data.start_time).slice(0, 8)}`;
+            return isNaN(new Date(clock).getTime()) ? null : clock;
         },
         enabled: !!sessionId,
+    });
+
+    // Directions go to the event's exact spot (private: readable once the seat is confirmed). Older events, and events
+    // whose spot isn't readable, fall back to the host's own pin below.
+    const orderListingId = order?.order_items?.[0]?.listings?.id as string | undefined;
+    const { data: eventSpot } = useQuery({
+        queryKey: ['event-exact-spot-order', orderListingId],
+        queryFn: () => loadEventSpot(orderListingId as string),
+        enabled: !!orderListingId,
+        staleTime: 5 * 60 * 1000,
     });
 
     // An unfinished review is kept on the phone (stars, words, note and step), so it picks up where it was left,
@@ -350,15 +366,6 @@ export default function OrderDetailScreen() {
         });
     };
 
-    const getEstimatedReady = () => {
-        if (!order?.created_at) return null;
-        const firstItem = order.order_items?.[0];
-        const prepMin = firstItem?.listings?.prep_time_minutes || 30;
-        const created = new Date(order.created_at);
-        const ready = new Date(created.getTime() + prepMin * 60 * 1000);
-        return ready.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-    };
-
     const formatClock = (dateStr: string) =>
         new Date(dateStr).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     // A time on its own only makes sense for today; anything older also says the day ("2 Nov, 12:54 AM")
@@ -423,42 +430,51 @@ export default function OrderDetailScreen() {
     const cookLandmark = cook?.location_description || null;
     const cookKitchenName = cook?.kitchen_name || null;
     const hostName = cookKitchenName || cook?.full_name || 'Your host';
-    const cookLat = cook?.latitude;
-    const cookLng = cook?.longitude;
+    const cookLat = eventSpot?.latitude ?? cook?.latitude;
+    const cookLng = eventSpot?.longitude ?? cook?.longitude;
     // When is the gathering? Until it's close, the guest is simply "confirmed": Cooking/Ready only mean the host is preparing.
-    const eventAt = earliestEventAt(order.order_items) ?? (sessionWhen ? new Date(sessionWhen) : null);
+    const hostClockAt = hostClock ? new Date(hostClock) : null;
+    // eventAt is the real moment (countdowns, reply deadline, doors open, calendar). shownAt is what we print: the host's own day and time.
+    const eventAt = earliestEventAt(order.order_items) ?? hostClockAt;
+    const shownAt = hostClockAt ?? eventAt;
     const timing = bookingTiming(eventAt);
     const displayStatus = displayStatusFor(order.status, eventAt);
     const readyNow = tableReadyNow(order.status, eventAt);
     const statusChipLabel =
         order.status === 'New' ? 'Awaiting host'
         : displayStatus === 'Accepted' && timing.scheduled ? 'Confirmed'
-        : readyNow ? 'Table ready'
+        : readyNow ? 'Doors open'
+        : order.status === 'Completed' && order.no_show ? 'Missed'
         : order.status;
     const currentStepIndex = STATUS_ORDER.indexOf(displayStatus);
+    // Where the timeline's dot sits. Once the host confirms, "Booking confirmed" is done (a tick) and the dot moves on to
+    // "Doors open", the next thing the guest is waiting for. Otherwise the dot is on the step the booking is at.
+    const markerIndex = displayStatus === 'Accepted' && currentStepIndex >= 0 ? currentStepIndex + 1 : currentStepIndex;
     // The step shown while the timeline is collapsed: where the booking is now (the last step once completed).
+    // The booking's currency (a US event is in dollars): the one saved on the booking, else its event's.
+    const cur: string | null = order.currency || order.order_items?.[0]?.listings?.currency || null;
     const shownStepIndex = order.status === 'Completed' ? STATUS_STEPS.length - 1 : Math.max(0, currentStepIndex);
     const seatCount = (order.order_items || []).reduce((sum: number, i: any) => sum + (Number(i.quantity) || 0), 0) || 1;
     const isActive = ['New', 'Accepted', 'Cooking', 'Ready'].includes(order.status);
-    const journeyDone = order.status === 'Completed' ? STATUS_STEPS.length : Math.max(0, currentStepIndex);
+    const journeyDone = order.status === 'Completed' ? STATUS_STEPS.length : Math.max(0, markerIndex);
 
     // The receipt's contents: shown in the View receipt popup and used for the shared PDF.
     const buildReceiptData = (): ReceiptData => {
         const items = (order.order_items?.length || 0) > 1
-            ? order.order_items.map((i: any) => ({ title: i.listings?.title || 'Meal', seats: Number(i.quantity) || 1, amount: `₵${(i.price_at_purchase * i.quantity).toFixed(2)}` }))
-            : [{ title: firstItemTitle, seats: seatCount, amount: `₵${Number((order.order_items?.[0]?.price_at_purchase ?? 0) * seatCount || order.total || 0).toFixed(2)}` }];
+            ? order.order_items.map((i: any) => ({ title: i.listings?.title || 'Meal', seats: Number(i.quantity) || 1, amount: formatMoney(i.price_at_purchase * i.quantity, cur, 2) }))
+            : [{ title: firstItemTitle, seats: seatCount, amount: formatMoney((order.order_items?.[0]?.price_at_purchase ?? 0) * seatCount || order.total || 0, cur, 2) }];
         const discount = Number(order.discount_amount) > 0
-            ? { label: order.promo_code ? `Promo ${order.promo_code}` : 'Discount', amount: `-₵${Number(order.discount_amount).toFixed(2)}` }
+            ? { label: order.promo_code ? `Promo ${order.promo_code}` : 'Discount', amount: formatMoney(-Number(order.discount_amount), cur, 2) }
             : null;
         const isFree = order.payment_method === 'free';
         const paid = order.payment_status === 'success' && !isFree;
         const notes = [order.delivery_address ? `Address: ${order.delivery_address}` : '', order.notes ? `Note: ${order.notes}` : ''].filter(Boolean).join('\n') || null;
         return {
             hostName,
-            gathering: eventAt ? formatEventHero(eventAt) : null,
+            gathering: shownAt ? formatEventHero(shownAt) : null,
             items,
             discount,
-            total: isFree ? 'Free' : `₵${Number(order.total || 0).toFixed(2)}`,
+            total: isFree ? 'Free' : formatMoney(order.total || 0, cur, 2),
             method: getPaymentLabel(order.payment_method),
             paid,
             statusText: isFree ? 'NO PAYMENT NEEDED' : paid ? 'PAID' : String(order.payment_status || 'Pending').toUpperCase(),
@@ -503,11 +519,11 @@ export default function OrderDetailScreen() {
                     <View style={{ flexDirection: 'row', gap: 12 }}>
                         <View style={{ flex: 1.3 }}>
                             <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>DATE</Text>
-                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{eventAt ? format(eventAt, 'EEE, MMM d') : 'To be set'}</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{shownAt ? format(shownAt, 'EEE, MMM d') : 'To be set'}</Text>
                         </View>
                         <View style={{ flex: 1 }}>
                             <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>TIME</Text>
-                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{eventAt ? format(eventAt, 'h:mm a') : '-'}</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 16, color: palette.ink, marginTop: 2 }}>{shownAt ? format(shownAt, 'h:mm a') : '-'}</Text>
                         </View>
                         <View style={{ flex: 0.8 }}>
                             <Text style={{ fontFamily: fonts.extrabold, fontSize: 11, letterSpacing: 1, color: palette.muted }}>{seatCount === 1 ? 'SEAT' : 'SEATS'}</Text>
@@ -666,7 +682,7 @@ export default function OrderDetailScreen() {
                             </View>
                             <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: 'rgba(61, 37, 30, 0.45)' }}>
                                 <Text style={{ fontFamily: fonts.extrabold, fontSize: 13, color: palette.surface }}>
-                                    ₵{Number(order.total || 0).toFixed(0)} · {seatCount} {seatCount === 1 ? 'seat' : 'seats'}
+                                    {formatMoney(order.total || 0, cur, 0)} · {seatCount} {seatCount === 1 ? 'seat' : 'seats'}
                                 </Text>
                             </View>
                         </View>
@@ -680,7 +696,7 @@ export default function OrderDetailScreen() {
                                     </View>
                                 )}
                                 <Text style={{ fontFamily: fonts.extrabold, fontSize: 12.5, color: palette.surface }}>
-                                    {eventAt ? formatEventHero(eventAt) : `Ordered ${formatDate(order.created_at)}`}
+                                    {shownAt ? formatEventHero(shownAt) : `Ordered ${formatDate(order.created_at)}`}
                                 </Text>
                             </View>
                             <Text style={{ fontFamily: fonts.extrabold, fontSize: 19, lineHeight: 25, color: palette.surface, marginTop: 8 }} numberOfLines={2}>
@@ -726,8 +742,8 @@ export default function OrderDetailScreen() {
                             <View>
                                 {STATUS_STEPS.map((step, index) => {
                                     if (!showAllSteps && index !== shownStepIndex) return null;
-                                    const isDone = isCompleted || index < currentStepIndex;
-                                    const isCurrent = !isCompleted && index === currentStepIndex;
+                                    const isDone = isCompleted || index < markerIndex;
+                                    const isCurrent = !isCompleted && index === markerIndex;
                                     const isLast = !showAllSteps || index === STATUS_STEPS.length - 1;
                                     const StepIcon = step.icon;
                                     const dishTitle = firstItemTitle;
@@ -737,30 +753,27 @@ export default function OrderDetailScreen() {
                                     // booking, which used to show a "completed" time hours before the dinner had even started.)
                                     let time: string | null = null;
                                     if (index === 0) time = formatWhen(order.created_at);
-                                    else if (isCompleted && index === STATUS_STEPS.length - 1) time = eventAt ? format(eventAt, 'd MMM') : null;
-                                    else if (isCurrent) time = formatWhen(order.updated_at || order.created_at);
-                                    else if (step.key === 'Ready' && !isDone && eventAt) time = formatEventTime(eventAt);
-                                    else if (step.key === 'Ready' && !isDone && getEstimatedReady()) time = `Est. ${getEstimatedReady()}`;
+                                    else if (isCompleted && index === STATUS_STEPS.length - 1) time = shownAt ? format(shownAt, 'd MMM') : null;
+                                    // Doors open and Completed follow the clock, so they show the dinner's time, not when the booking last changed
+                                    else if (step.key === 'Ready' && shownAt) time = isDone ? format(shownAt, 'd MMM') : formatEventTime(shownAt);
+                                    else if (step.key === 'Completed' && shownAt && !isDone) time = format(autoCompletesAt(shownAt), 'h:mm a');
+                                    else if (!isCompleted && index === currentStepIndex) time = formatWhen(order.updated_at || order.created_at);
 
-                                    // For a booked gathering the later steps are about "the day", not "right now".
-                                    const label = timing.scheduled && step.key === 'Accepted' ? 'Booking confirmed'
-                                        : timing.scheduled && step.key === 'Ready' && !isDone && !isCurrent ? 'Gathering day'
-                                        : step.label;
+                                    const label = step.key === 'Completed' && isCompleted && order.no_show ? 'Marked as a no-show' : step.label;
 
                                     const description = (() => {
                                         switch (step.key) {
                                             case 'New': return `Your booking with ${hostName} has been placed.`;
                                             case 'Accepted':
-                                                if (!(isDone || isCurrent)) return `Waiting for ${hostName} to confirm.`;
-                                                return eventAt ? `${hostName} confirmed your spot for ${formatEventSentence(eventAt)}.` : `${hostName} confirmed your booking.`;
-                                            case 'Cooking':
-                                                if (isDone) return `${hostName} prepared ${dishTitle}.`;
-                                                return isCurrent ? `${hostName} is preparing ${dishTitle}.` : 'Your host will start preparing on the day.';
+                                                if (!(isDone || isCurrent)) return `${hostName} has until ${replyByLabel(replyBy(order.created_at, eventAt))} to confirm your booking. If they don't, it's cancelled and you get a full refund.`;
+                                                return shownAt ? `${hostName} confirmed your spot for ${formatEventSentence(shownAt)}.` : `${hostName} confirmed your booking.`;
                                             case 'Ready':
-                                                if (isDone) return eventAt ? `Your table was set for ${formatEventSentence(eventAt)}.` : 'Your table was set and waiting for you.';
-                                                if (isCurrent) return 'Your table is ready. Head over when you can.';
-                                                return eventAt ? `Head over on ${formatEventSentence(eventAt)}.` : "We'll let you know when your table is ready.";
-                                            default: return isDone || isCurrent ? `You dined with ${hostName}. Thanks for coming!` : 'Enjoy your meal, then leave a review.';
+                                                if (isDone) return shownAt ? `${hostName} welcomed guests for ${dishTitle} on ${formatEventSentence(shownAt)}.` : `${hostName} welcomed guests for ${dishTitle}.`;
+                                                if (isCurrent && displayStatus === 'Ready') return hasStarted(eventAt) ? `Doors are open. Head over to ${hostName} now.` : `Doors open soon. Head over for ${shownAt ? formatEventTime(shownAt) : 'the start'}.`;
+                                                return shownAt ? `Head over on ${formatEventSentence(shownAt)}. Directions open on the day.` : 'Head over on the day.';
+                                            default:
+                                                if (isCompleted && order.no_show) return `${hostName} marked you as not making it to this table. Think that's wrong? Message ${hostName} or email hello@yendidii.com.`;
+                                                return isDone || isCurrent ? `You dined with ${hostName}. Thanks for coming!` : 'This finishes by itself after the dinner. Then you can leave a review.';
                                         }
                                     })();
 
@@ -768,14 +781,14 @@ export default function OrderDetailScreen() {
                                     const compact = !showAllSteps;
                                     const size = compact ? 28 : STEP_CIRCLE;
                                     // Right-hand note: a time we know, otherwise (expanded only) a short hint for what comes next
-                                    const isNext = !isCompleted && !isDone && !isCurrent && index === currentStepIndex + 1;
+                                    const isNext = !isCompleted && !isDone && !isCurrent && index === markerIndex + 1;
                                     const rightNote = time || (compact ? null : isNext ? 'Up next' : index === STATUS_STEPS.length - 1 && !isDone && !isCurrent ? 'After the meal' : null);
 
                                     return (
                                         <View key={step.key} style={{ flexDirection: 'row', gap: compact ? 12 : 14 }}>
                                             {/* circle + the line down to the next step */}
                                             <View style={{ width: size, alignItems: 'center' }}>
-                                                {(isCurrent || (compact && index === shownStepIndex)) && <PulseRing color={palette.accent} size={size} />}
+                                                {(isCurrent || (compact && index === shownStepIndex && !isDone)) && <PulseRing color={palette.accent} size={size} />}
                                                 {compact ? (
                                                     <View
                                                         style={{
@@ -854,8 +867,21 @@ export default function OrderDetailScreen() {
                         <View style={{ backgroundColor: '#FDEDED', borderRadius: 16, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(179, 38, 30, 0.2)' }}>
                             <Text style={{ fontSize: 24 }}>❌</Text>
                             <View style={{ flex: 1 }}>
-                                <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#B3261E' }}>Order cancelled</Text>
-                                <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: '#B3261E', marginTop: 2 }}>This order was cancelled.</Text>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#B3261E' }}>
+                                    {order.cancellation_reason === 'host_no_reply' ? 'Booking expired' : order.cancellation_reason === 'host_declined' ? 'Booking declined' : order.cancellation_reason === 'host_cancelled_event' ? 'Event cancelled' : 'Booking cancelled'}
+                                </Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: '#B3261E', marginTop: 2 }}>
+                                    {order.cancellation_reason === 'host_no_reply'
+                                        ? `${hostName} didn't confirm your seat in time.`
+                                        : order.cancellation_reason === 'host_declined'
+                                            ? `${hostName} couldn't host you this time.`
+                                            : order.cancellation_reason === 'host_cancelled_event'
+                                                ? `${hostName} cancelled this event.`
+                                                : 'This booking was cancelled.'}
+                                </Text>
+                                {!!refundLine(order.refund_status, order.refund_amount ?? order.total, cur) && (
+                                    <Text style={{ fontFamily: fonts.bold, fontSize: 12.5, color: palette.ink, marginTop: 6 }}>{refundLine(order.refund_status, order.refund_amount ?? order.total, cur)}</Text>
+                                )}
                             </View>
                         </View>
                     )}
@@ -979,16 +1005,16 @@ export default function OrderDetailScreen() {
                             <SummaryRow
                                 key={item.id || index}
                                 label={`${item.listings?.title || 'Meal'} × ${item.quantity}`}
-                                value={`₵${(item.price_at_purchase * item.quantity).toFixed(2)}`}
+                                value={formatMoney(item.price_at_purchase * item.quantity, cur, 2)}
                             />
                         ))
                     ) : (
                         <SummaryRow label="Seats" value={`${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}`} />
                     )}
                     {Number(order.discount_amount) > 0 && (
-                        <SummaryRow label={order.promo_code ? `Promo ${order.promo_code}` : 'Discount'} value={`-₵${Number(order.discount_amount).toFixed(2)}`} />
+                        <SummaryRow label={order.promo_code ? `Promo ${order.promo_code}` : 'Discount'} value={formatMoney(-Number(order.discount_amount), cur, 2)} />
                     )}
-                    <SummaryRow label="Total" value={order.payment_method === 'free' ? 'Free' : `₵${order.total?.toFixed(2)}`} big />
+                    <SummaryRow label="Total" value={order.payment_method === 'free' ? 'Free' : formatMoney(order.total, cur, 2)} big />
                     <SummaryRow label="Method" value={getPaymentLabel(order.payment_method)} />
                     <SummaryRow
                         label="Payment"
@@ -1031,7 +1057,7 @@ export default function OrderDetailScreen() {
                             <Text numberOfLines={1} style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, marginTop: 2 }}>
                                 {passVoid
                                     ? (isCancelled ? 'The booking was cancelled' : 'Used: the table is over')
-                                    : `${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}${eventAt ? ` · ${format(eventAt, 'EEE d MMM')} · ${format(eventAt, 'h:mm a')}` : ''}`}
+                                    : `${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}${shownAt ? ` · ${format(shownAt, 'EEE d MMM')} · ${format(shownAt, 'h:mm a')}` : ''}`}
                             </Text>
                         </View>
                         <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>View pass</Text>
@@ -1051,8 +1077,8 @@ export default function OrderDetailScreen() {
                     </Card>
                 )}
 
-                {/* Leave a Review — only once the order is Completed */}
-                {isCompleted && cook && (
+                {/* Leave a Review — only once the order is Completed, and not for a guest the host marked as a no-show */}
+                {isCompleted && cook && !order.no_show && (
                     <Card>
                         {existingReview ? (
                             <View>

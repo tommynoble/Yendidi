@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
 import { useAppStore } from '@/lib/store';
 import { earliestEventAt, bookingTiming, formatEventSentence } from '@/lib/booking';
+import { formatMoney } from '@/lib/money';
 
 // One source of truth for the notifications list AND the unread count, so the number on the Home bell always matches the
 // Notifications page. What has been read is saved on the phone, per account.
@@ -31,11 +32,13 @@ const UNREAD_WINDOW_DAYS = 14;
 
 // Plain, specific and short, in the order guests care about: what happened, then who and what. Dine-in wording (guests eat at
 // the host's home), sentence case, no app name. Keep in step with the copy in supabase/functions/send-push.
-export function orderNotificationCopy(status: string, host: string, dish: string, eventAt: Date | null = null): { title: string; message: string } {
+// eventAt is the real moment (decides "see you on..." vs "come now"); shownAt is the host's own day and time, which is what we print.
+export function orderNotificationCopy(status: string, host: string, dish: string, eventAt: Date | null = null, shownAt: Date | null = null): { title: string; message: string } {
     // A gathering with a date: until it's close, "cooking" and "ready" just mean the host is preparing, so say "see you on..." instead of "come now".
     const timing = bookingTiming(eventAt);
     const later = timing.scheduled && !timing.comeNow && eventAt;
-    const when = eventAt ? formatEventSentence(eventAt) : '';
+    const printed = shownAt ?? eventAt;
+    const when = printed ? formatEventSentence(printed) : '';
     switch (status) {
         case 'Accepted':
             return eventAt
@@ -50,7 +53,7 @@ export function orderNotificationCopy(status: string, host: string, dish: string
                 ? { title: 'Everything is ready', message: `${host} has everything ready for ${dish}. See you ${when}.` }
                 : { title: 'Your table is ready', message: `${host} has ${dish} ready for you. Head over when you can.` };
         case 'Completed':
-            return { title: 'Order completed', message: `Thanks for dining with ${host}. Hope you loved the ${dish}.` };
+            return { title: `How was ${dish}?`, message: `Thanks for dining with ${host}. Tap to rate your table.` };
         case 'Declined':
             return { title: 'Order declined', message: `${host} couldn't host your order for ${dish} this time.` };
         case 'Cancelled':
@@ -60,14 +63,30 @@ export function orderNotificationCopy(status: string, host: string, dish: string
     }
 }
 
+// A cancelled booking, by why it was cancelled (the server decides the reason and the refund). Keep in step with cancelCopy in
+// supabase/functions/send-push.
+export function cancelledNotificationCopy(reason: string | null | undefined, refundStatus: string | null | undefined, amount: number, host: string, dish: string, currency: string | null = null): { title: string; message: string } {
+    const money = formatMoney(amount, currency, 2);
+    const refund = refundStatus === 'pending' || refundStatus === 'processing' ? ` A full refund of ${money} is on its way.`
+        : refundStatus === 'sent' ? ` A full refund of ${money} has been sent.`
+        : refundStatus === 'not_needed' ? " You weren't charged." : '';
+    if (reason === 'host_no_reply') return { title: 'Booking expired', message: `${host} didn't confirm your seat for ${dish} in time.${refund}` };
+    if (reason === 'host_declined') return { title: 'Booking declined', message: `${host} couldn't host you for ${dish} this time.${refund}` };
+    if (reason === 'host_cancelled_event') return { title: 'Event cancelled', message: `${host} cancelled ${dish}.${refund}` };
+    return { title: 'Booking cancelled', message: `Your booking for ${dish} with ${host} was cancelled.${refund}` };
+}
+
 // What a HOST is told about their gatherings: a guest booked, or a guest cancelled. (The host's own steps, accepting and cooking,
 // are not news to them.) Guests only ever see the guest copy above; the two lists never mix.
-export function hostNotificationCopy(status: string, guest: string, dish: string, eventAt: Date | null = null): { title: string; message: string } | null {
-    const when = eventAt ? ` for ${formatEventSentence(eventAt)}` : '';
+export function hostNotificationCopy(status: string, guest: string, dish: string, eventAt: Date | null = null, reason: string | null = null, shownAt: Date | null = null): { title: string; message: string } | null {
+    const printed = shownAt ?? eventAt;
+    const when = printed ? ` for ${formatEventSentence(printed)}` : '';
     switch (status) {
         case 'New':
             return { title: 'New booking', message: `${guest} booked a seat for ${dish}${when}. Open Orders to accept it.` };
         case 'Cancelled':
+            if (reason === 'host_no_reply') return { title: 'A booking request expired', message: `${guest}'s booking for ${dish} expired because it wasn't accepted in time. They were refunded and the seats are back on sale.` };
+            if (reason === 'host_declined' || reason === 'host_cancelled_event') return null; // the host did this themselves
             return { title: 'Booking cancelled', message: `${guest} cancelled their seat for ${dish}.` };
         default:
             return null;
@@ -76,6 +95,15 @@ export function hostNotificationCopy(status: string, guest: string, dish: string
 
 const first = <T,>(value: T | T[] | null | undefined): T | null =>
     Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
+
+// The event's day and time exactly as the host set them on their host day (e.g. 3:00 PM in Arlington), so a phone in another
+// time zone doesn't print its own clock (8:00 PM in London). Null for older listings with no host day.
+function hostClockOf(listing: any): Date | null {
+    const session = first<any>(listing?.cook_sessions);
+    if (!session?.session_date || !session?.start_time) return null;
+    const d = new Date(`${session.session_date}T${String(session.start_time).slice(0, 8)}`);
+    return isNaN(d.getTime()) ? null : d;
+}
 
 export function useNotificationFeed() {
     const userId = useCurrentUserId();
@@ -92,9 +120,9 @@ export function useNotificationFeed() {
                 ? await supabase
                     .from('orders')
                     .select(`
-                        id, status, user_id, created_at, updated_at,
+                        *,
                         profiles:user_id (full_name, avatar_url),
-                        order_items ( listings (title, order_deadline) )
+                        order_items ( listings (title, order_deadline, currency, cook_sessions (session_date, start_time)) )
                     `)
                     .eq('cook_id', userId as string)
                     .order('updated_at', { ascending: false })
@@ -102,9 +130,9 @@ export function useNotificationFeed() {
                 : await supabase
                     .from('orders')
                     .select(`
-                        id, status, created_at, updated_at,
+                        *,
                         profiles:cook_id (full_name, kitchen_name, avatar_url, kitchen_image_url),
-                        order_items ( listings (title, order_deadline) )
+                        order_items ( listings (title, order_deadline, currency, cook_sessions (session_date, start_time)) )
                     `)
                     .eq('user_id', userId as string)
                     .order('updated_at', { ascending: false })
@@ -150,9 +178,10 @@ export function useNotificationFeed() {
                 const dish = listing?.title || 'your dish';
                 const updatedAt = new Date(o.updated_at || o.created_at);
                 const eventAt = earliestEventAt(o.order_items);
+                const shownAt = hostClockOf(listing);
                 if (isCookMode) {
                     const guest = (other?.full_name || '').trim().split(' ')[0] || 'A guest';
-                    const copy = hostNotificationCopy(o.status, guest, listing?.title || 'your gathering', eventAt);
+                    const copy = hostNotificationCopy(o.status, guest, listing?.title || 'your gathering', eventAt, o.cancellation_reason ?? null, shownAt);
                     if (!copy) return null;
                     const id = `host-order-${o.id}-${o.status}`;
                     return {
@@ -173,7 +202,11 @@ export function useNotificationFeed() {
                 return {
                     id,
                     status: o.status as string,
-                    ...orderNotificationCopy(o.status, hostName, dish, eventAt),
+                    ...(o.status === 'Completed' && o.no_show
+                        ? { title: 'Marked as a no-show', message: `${hostName} marked you as not making it to ${dish}. Think that's wrong? Message them or email hello@yendidii.com.` }
+                        : o.status === 'Cancelled'
+                            ? cancelledNotificationCopy(o.cancellation_reason, o.refund_status, Number(o.refund_amount ?? o.total ?? 0), hostName, dish, o.currency || listing?.currency || null)
+                            : orderNotificationCopy(o.status, hostName, dish, eventAt, shownAt)),
                     time: formatDistanceToNow(updatedAt, { addSuffix: true }),
                     createdAt: updatedAt,
                     image: other?.kitchen_image_url || other?.avatar_url || null,

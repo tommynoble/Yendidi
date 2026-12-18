@@ -194,7 +194,7 @@ export default function PersonalInformationScreen() {
                                 />
                             )}
                         </View>
-                        <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted, marginTop: 6, marginLeft: 4 }}>{phoneVerified ? 'To change your phone number, please contact support.' : 'Add your mobile number.'}</Text>
+                        <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted, marginTop: 6, marginLeft: 4 }}>{phoneVerified ? 'To change your phone number, email hello@yendidii.com.' : 'Add your mobile number.'}</Text>
                     </View>
 
                     {/* Email (read-only, only when the account has one) */}

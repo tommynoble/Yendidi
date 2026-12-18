@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
+import { handleNotificationTap } from '@/lib/notificationTap';
 import { supabase } from '@/lib/supabase';
 import * as Notifications from 'expo-notifications';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
@@ -25,6 +26,7 @@ import { hasPrimedPermissions } from '@/lib/permissionsOnboarding';
 import { clearUserData, claimDeviceForUser } from '@/lib/session';
 import PageTransitionLoader from '@/components/PageTransitionLoader';
 import HostOrderAlerts from '@/components/HostOrderAlerts';
+import ConfettiBurst from '@/components/ConfettiBurst';
 import IntroOverlay from '@/components/IntroOverlay';
 import { palette } from '@/constants/theme';
 import { MAX_CONTENT_WIDTH } from '@/lib/layout';
@@ -128,12 +130,11 @@ export default function RootLayout() {
     return () => sub.remove();
   }, []);
 
-  // Tapping a "new message" notification opens that conversation.
+  // Tapping a notification opens what it's about (a chat, a guest's booking, a host's Bookings): see lib/notificationTap.ts.
+  // The start-up check catches the tap that opened a fully closed app, which the listener can miss.
   useEffect(() => {
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const conversationId = response.notification.request.content.data?.conversationId;
-      if (typeof conversationId === 'string') router.push(`/messages/${conversationId}`);
-    });
+    handleNotificationTap(Notifications.getLastNotificationResponse(), router);
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => handleNotificationTap(response, router));
     return () => sub.remove();
   }, []);
 
@@ -190,6 +191,7 @@ export default function RootLayout() {
             <Stack.Screen name="business-overview" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="personal-information" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="kitchen-settings" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
+            <Stack.Screen name="host-academy" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="address/index" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="payment-methods" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="privacy-security" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
@@ -201,6 +203,8 @@ export default function RootLayout() {
           <PageTransitionLoader visible={showTransitionLoader} />
           {/* the intro video sits on top of the whole app until its first screen has opened and painted */}
           <IntroOverlay />
+          {/* celebrate() (lib/celebrate.ts) plays a short confetti burst over any screen */}
+          <ConfettiBurst />
         </ThemeProvider>
       </PaystackProvider>
     </QueryClientProvider>

@@ -8,6 +8,7 @@ import { getLocalUser } from '@/lib/currentUser';
 import { useAppStore } from '@/lib/store';
 import { palette } from '@/constants/theme';
 import HostPayoutsScreen from '@/components/HostPayoutsScreen';
+import { formatMoney } from '@/lib/money';
 
 const ACCEPTED_METHODS = [
     { label: 'Card', sub: 'Visa, Mastercard', icon: CreditCard },
@@ -31,6 +32,7 @@ const getPaymentLabel = (method: string | null) => {
 interface PaymentRecord {
     id: string;
     total: number | null;
+    currency?: string | null;
     payment_method: string | null;
     payment_status: string | null;
     payment_reference: string | null;
@@ -59,7 +61,7 @@ function EaterPayments() {
 
             const { data, error } = await supabase
                 .from('orders')
-                .select('id, total, payment_method, payment_status, payment_reference, created_at')
+                .select('id, total, currency, payment_method, payment_status, payment_reference, created_at')
                 .eq('user_id', user.id)
                 .order('created_at', { ascending: false });
 
@@ -140,7 +142,7 @@ function EaterPayments() {
                                                 activeOpacity={0.7}
                                             >
                                                 <View className="flex-1">
-                                                    <Text className="text-text-main font-sans-bold text-base">₵{(p.total || 0).toFixed(2)}</Text>
+                                                    <Text className="text-text-main font-sans-bold text-base">{formatMoney(p.total || 0, p.currency, 2)}</Text>
                                                     <Text className="text-text-sub font-sans text-xs mt-0.5">
                                                         {getPaymentLabel(p.payment_method)} · {new Date(p.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                                                     </Text>

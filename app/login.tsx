@@ -4,7 +4,7 @@ import {
     KeyboardAvoidingView, Platform, Alert,
     ActivityIndicator, Pressable, Modal, FlatList, Animated, Keyboard,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, ArrowRight, Mail, Search, X } from 'lucide-react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
@@ -91,6 +91,10 @@ const backArrowColor = IS_TABLET ? palette.accent : '#2D241E';
 
 export default function AuthScreen() {
     const router = useRouter();
+    // step=name: opened by app/index.tsx for someone already signed in who never gave their name (e.g. they closed the
+    // app on the name step). They go straight to "What's your name?".
+    const { step } = useLocalSearchParams<{ step?: string }>();
+    const resumingName = step === 'name';
     const { setCookMode, setUserName: setStoreName } = useAppStore();
     const [googleLoading, setGoogleLoading] = useState(false);
     const [appleLoading, setAppleLoading] = useState(false);
@@ -102,7 +106,7 @@ export default function AuthScreen() {
         }
         return () => { alive = false; };
     }, []);
-    const [mode, setMode] = useState<AuthMode>('phone');
+    const [mode, setMode] = useState<AuthMode>(resumingName ? 'name' : 'phone');
     const [authMethod, setAuthMethod] = useState<AuthMethod>(PHONE_SIGN_IN_ENABLED ? 'phone' : 'email');
     const [phoneNumber, setPhoneNumber] = useState('');
     const [email, setEmail] = useState('');
@@ -384,7 +388,8 @@ export default function AuthScreen() {
             setUserName(fullName);
             setStoreName(fullName);
             const { error } = await supabase.from('profiles').upsert({
-                id: user.id, full_name: fullName, phone: authMethod === 'phone' ? getFullPhoneNumber() : null, role: 'EATER', updated_at: new Date(),
+                // phone only when they just signed in with one, so resuming the name step never overwrites a saved number
+                id: user.id, full_name: fullName, ...(authMethod === 'phone' && phoneNumber ? { phone: getFullPhoneNumber() } : {}), role: 'EATER', updated_at: new Date(),
             });
             if (error) throw error;
             setCookMode(false);
@@ -402,7 +407,15 @@ export default function AuthScreen() {
         }
     }, [phoneNumber, authMethod]);
 
-    const handleBackToOtp = useCallback(() => setMode('otp'), []);
+    // Back from the name step: to the code screen normally. When resuming after a relaunch there is no code screen to go
+    // back to, so Back signs them out and offers sign-in again (e.g. to use another account).
+    const handleBackToOtp = useCallback(() => {
+        if (resumingName) {
+            supabase.auth.signOut().finally(() => setMode('phone'));
+            return;
+        }
+        setMode('otp');
+    }, [resumingName]);
 
     return (
         <>

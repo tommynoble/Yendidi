@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/lib/supabase';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
+import { settleBookings } from '@/lib/completeBookings';
 
 // Tables the guest has finished (Completed bookings) but not reviewed yet: the "How was it?" reminder on the Seats tab
 // and the dot on its icon. A reminder the guest closes with the X stays closed on this phone.
@@ -26,10 +27,12 @@ export function usePendingReviews(enabled = true) {
         staleTime: 60 * 1000,
         refetchOnWindowFocus: false,
         queryFn: async (): Promise<ReviewState> => {
+            // Finish any of my bookings whose dinner is over, so its reminder shows up now
+            await settleBookings();
             const [ordersRes, reviewsRes, dismissedRaw] = await Promise.all([
                 supabase
                     .from('orders')
-                    .select('id, created_at, order_items (listings (id, title, image, profiles (full_name, kitchen_name)))')
+                    .select('*, order_items (listings (id, title, image, profiles (full_name, kitchen_name)))')
                     .eq('user_id', me as string)
                     .eq('status', 'Completed')
                     .order('created_at', { ascending: false })
@@ -55,6 +58,8 @@ export function usePendingReviews(enabled = true) {
                 .filter(({ o, l }) => {
                     const listingId = l?.id ? String(l.id) : null;
                     if (reviewedOrders.has(String(o.id)) || dismissed.has(String(o.id))) return false;
+                    // the host marked them as not coming: nothing to review
+                    if (o.no_show) return false;
                     if (listingId && ratings[listingId] !== undefined) return false;
                     // two unrated bookings of the same event: ask once
                     if (listingId) {

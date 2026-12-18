@@ -20,10 +20,11 @@ const US_STATE_CODES: Record<string, string> = {
 };
 
 // "Accra, Ghana" -> "ACCRA, GH"; "San Francisco, California" -> "SAN FRANCISCO, US". Used for a saved address string.
+// Empty when there's no saved address: the caller decides what to show (never a made-up city).
 export function formatLocationLabel(full?: string | null): string {
-    if (!full) return 'ACCRA, GH';
+    if (!full) return '';
     const parts = full.split(',').map((p) => p.trim()).filter(Boolean);
-    if (parts.length === 0) return 'ACCRA, GH';
+    if (parts.length === 0) return '';
     const city = parts[0].toUpperCase();
     if (parts.length === 1) return city;
     const region = parts[1].toUpperCase();
@@ -38,8 +39,9 @@ async function fetchCurrentCity(): Promise<string | null> {
     const { status } = await Location.getForegroundPermissionsAsync();
     if (status !== 'granted') return null;
 
+    // The last known position is instant; a fresh fix only when the phone has none (it can take a few seconds)
     const position =
-        (await Location.getLastKnownPositionAsync()) ||
+        (await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 })) ||
         (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
     if (!position) return null;
 

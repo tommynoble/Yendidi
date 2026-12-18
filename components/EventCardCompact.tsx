@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
 import { formatPotCountdownCompactBadge, isPotCountdownActive } from '@/lib/countdown';
 import { palette, type, fonts } from '@/constants/theme';
+import { cardCurrencyLabel } from '@/lib/money';
 import HeartButton from '@/components/HeartButton';
 import ShimmerImage from '@/components/ShimmerImage';
 import HostRow from '@/components/HostRow';
@@ -109,7 +110,7 @@ export default function EventCardCompact({ item, saved, onToggleSaved, animating
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>
-                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>GH₵</Text>
+                    <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }}>{cardCurrencyLabel(item.currency)}</Text>
                     <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.accent }} numberOfLines={1}>{item.price}</Text>
                   </View>
                   <Text style={{ ...type.micro, fontFamily: fonts.regular, color: palette.muted }}>/seat</Text>

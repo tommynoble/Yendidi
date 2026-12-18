@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabase';
 import { FAVORITES_KEY } from '@/lib/profileScreenData';
 import { getDishImage } from '@/constants/Images';
 import { palette, type, fonts } from '@/constants/theme';
+import { cardCurrencyLabel } from '@/lib/money';
 import { HOST_DAY_SELECT, isPastEvent, isBookingClosed } from '@/lib/eventTiming';
 
 const EDGE = 'rgba(194, 83, 39,0.35)';
@@ -39,7 +40,7 @@ export default function WatchingScreen({ showBack = true }: { showBack?: boolean
                 if (ids.length === 0) { setListings([]); return; }
                 const { data } = await supabase
                     .from('listings')
-                    .select(`id, title, price, image, order_deadline, portions_available, location_text, available, profiles(full_name, kitchen_name), ${HOST_DAY_SELECT}`)
+                    .select(`id, title, price, currency, image, order_deadline, portions_available, location_text, available, profiles(full_name, kitchen_name), ${HOST_DAY_SELECT}`)
                     .in('id', ids)
                     .limit(100);
                 if (active) setListings(data || []);
@@ -107,7 +108,7 @@ export default function WatchingScreen({ showBack = true }: { showBack?: boolean
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 8 }}>
                         <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>
-                            <Text style={{ fontSize: 12 }}>GH₵ </Text>{l.price}<Text style={{ ...type.meta, color: palette.muted }}> / seat</Text>
+                            <Text style={{ fontSize: 12 }}>{cardCurrencyLabel(l.currency)}{(l.currency || 'GHS').toUpperCase() === 'GHS' ? ' ' : ''}</Text>{l.price}<Text style={{ ...type.meta, color: palette.muted }}> / seat</Text>
                         </Text>
                         {!faded && seatsLeft > 0 && (
                             <Text style={{ ...type.micro, fontFamily: fonts.bold, color: seatsLeft <= 2 ? palette.accent : palette.muted }}>

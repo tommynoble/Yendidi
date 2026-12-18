@@ -7,7 +7,8 @@ import { tapSelect, tapSuccess } from '@/lib/haptics';
 import { ChevronLeft, ShoppingCart, CheckCircle, Home, Receipt, ShieldCheck, Minus, Plus, Trash2, Smartphone, CreditCard, Tag, X, Check } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { useAppStore } from '@/lib/store';
+import { useAppStore, itemCurrency } from '@/lib/store';
+import { formatMoney } from '@/lib/money';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { REQUIRE_ID_TO_BOOK, canBook, idVerificationHref, setAfterIdGate } from '@/lib/idVerification';
@@ -17,7 +18,9 @@ import ProcessLoader from '@/components/ProcessLoader';
 import MessagesIcon from '@/components/MessagesIcon';
 import { clipboardAvailable, pasteText } from '@/lib/clipboard';
 import { palette, fonts } from '@/constants/theme';
-import { FREE_RESERVATIONS } from '@/lib/launchMode';
+import { FREE_RESERVATIONS, STRIPE_CHECKOUT } from '@/lib/launchMode';
+import { configForCurrency } from '@/lib/countries';
+import * as WebBrowser from 'expo-web-browser';
 
 const DINE_IN_IMAGE = require('@/assets/images/dine_in_2.jpg');
 
@@ -36,11 +39,15 @@ const describeCheckoutError = (code?: string) => {
     switch (code) {
         case 'sold_out': return 'One of the items in your cart has just sold out or has fewer portions left than you asked for.';
         case 'item_not_found': return 'One of the items in your cart is no longer available.';
+        case 'not_taking_bookings': return 'The host has paused bookings for one of these dinners. Please remove it from your cart.';
+        case 'event_cancelled': return 'One of these dinners has been cancelled by the host. Please remove it from your cart.';
+        case 'booking_closed': return 'Booking for one of these tables has closed. Hosts prepare the night before, so seats close at 11:59 PM the night before the dinner.';
         case 'empty_cart': return 'No seats yet.';
         case 'promo_not_found': return 'Invalid or expired code';
         case 'promo_expired': return 'This code has expired';
         case 'promo_exhausted': return 'This code has reached its usage limit';
         case 'promo_already_used': return "You've already used this code";
+        case 'amount_too_small': return 'This total is too small to pay by card. Please add another seat.';
         default: return 'Something is wrong with your cart. Please review it and try again.';
     }
 };
@@ -78,6 +85,20 @@ const PAYMENT_OPTIONS = [
 // Fill for the places you type (promo code, note to the host), so they don't look like blank white boxes.
 const TYPING_FILL = '#FDF0EA';
 
+// supabase-js hides the reply of a failed function call behind "non-2xx status code": read what the server actually said.
+const readFunctionReply = async (data: any, error: any) => {
+    if (data) return data;
+    const response = error?.context;
+    if (response && typeof response.json === 'function') {
+        try {
+            return await response.json();
+        } catch {
+            // no readable reply
+        }
+    }
+    return null;
+};
+
 export default function CartScreen() {
     const router = useRouter();
     const { cartItems, updateQuantity, removeFromCart, clearCart, getCartTotal, getCartCount } = useAppStore();
@@ -106,6 +127,11 @@ export default function CartScreen() {
     const subtotal = getCartTotal();
     const discount = appliedPromo ? subtotal * (appliedPromo.percent / 100) : 0;
     const total = subtotal - discount;
+    // Every seat in the cart shares one currency (the store refuses to mix them), so the first one speaks for all.
+    const cartCurrency = cartItems.length > 0 ? itemCurrency(cartItems[0]) : undefined;
+    // £ and $ events are paid through Stripe's own page; cedi events through Paystack (or free during the launch).
+    const usesStripe = STRIPE_CHECKOUT && configForCurrency(cartCurrency)?.checkout === 'stripe';
+    const freeCheckout = FREE_RESERVATIONS && !usesStripe;
 
     const [checkingPromo, setCheckingPromo] = useState(false);
 
@@ -183,10 +209,79 @@ export default function CartScreen() {
         fetchUserInfo();
     }, []);
 
-    const canSubmit = FREE_RESERVATIONS || !!paymentMethod;
+    const canSubmit = freeCheckout || usesStripe || !!paymentMethod;
+
+    // The booking is in: empty the cart and tell the guest.
+    const completeBooking = (title: string, message: string) => {
+        clearCart();
+        queryClient.invalidateQueries({ queryKey: ['orders-tab'] }); // the new booking shows on the Orders tab at once
+        handleRemovePromo();
+        setOrderNotes('');
+        tapSuccess();
+        Alert.alert(title, message, [{ text: 'View Seats', onPress: () => router.replace('/(tabs)/orders') }]);
+    };
+
+    // After Stripe's page closes (paid, backed out, or swiped away): the server asks Stripe itself whether the payment
+    // went through and only then books the seats. Safe to repeat: one payment only ever makes one booking.
+    const confirmStripePayment = async (sessionId: string, cameBackPaid: boolean) => {
+        setLoading(true);
+        try {
+            const { data, error } = await supabase.functions.invoke('stripe-checkout', { body: { action: 'confirm', session_id: sessionId } });
+            const reply = await readFunctionReply(data, error);
+            if (reply?.ok) {
+                const hosts = (reply.order_ids?.length || 1) > 1 ? 'hosts' : 'host';
+                completeBooking('Seat reserved! 🎉', `Payment received. Your seats have been sent to the ${hosts}.`);
+                return;
+            }
+            if (reply?.error === 'payment_not_confirmed' && !cameBackPaid) {
+                Alert.alert('Payment cancelled', 'No charges were made. Your cart is still saved.');
+                return;
+            }
+            if (reply?.refunded || reply?.error === 'payment_refunded') {
+                Alert.alert('Payment refunded', `We couldn't book these seats (${describeCheckoutError(reply?.error)}). Your payment has been refunded in full.`);
+                return;
+            }
+            throw new Error(reply?.error || error?.message || 'not confirmed yet');
+        } catch {
+            Alert.alert(
+                'Checking your payment',
+                "We couldn't confirm your payment yet. If you paid, your seat is safe and will show in your bookings shortly. You will not be charged twice.",
+                [
+                    { text: 'Check again', onPress: () => confirmStripePayment(sessionId, cameBackPaid) },
+                    { text: 'Later', style: 'cancel' },
+                ]
+            );
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    // £ and $ events: the server prices the cart and opens Stripe's own payment page for exactly that amount.
+    const payWithStripe = async (cartPayload: { listing_id: string; quantity: number }[], promoCode: string | null) => {
+        setLoading(true);
+        let started: any;
+        try {
+            const { data, error } = await supabase.functions.invoke('stripe-checkout', {
+                body: { items: cartPayload, promo_code: promoCode, notes: orderNotes.trim() || null },
+            });
+            started = await readFunctionReply(data, error);
+        } catch {
+            started = null;
+        }
+        setLoading(false);
+        if (!started?.ok || !started.url) {
+            if (started?.error) Alert.alert('Cart needs attention', describeCheckoutError(started.error));
+            else Alert.alert('Checkout unavailable', 'We could not open the payment page right now. You have not been charged. Please try again in a moment.');
+            return;
+        }
+        // Ephemeral: no "wants to use … to sign in" prompt, and nothing from the payment page is kept afterwards.
+        const result = await WebBrowser.openAuthSessionAsync(started.url, 'yendidii://stripe-return', { preferEphemeralSession: true });
+        const cameBackPaid = result.type === 'success' && result.url.includes('status=success');
+        await confirmStripePayment(started.session_id, cameBackPaid);
+    };
 
     const handlePlaceOrder = async () => {
-        if (!FREE_RESERVATIONS && !paymentMethod) {
+        if (!freeCheckout && !usesStripe && !paymentMethod) {
             Alert.alert('Payment Required', 'Please select a payment method to continue.');
             return;
         }
@@ -228,7 +323,12 @@ export default function CartScreen() {
             return;
         }
         if (Math.round(quote.total * 100) !== Math.round(total * 100)) {
-            Alert.alert('Price updated', `The total is now ₵${Number(quote.total).toFixed(2)}. Please review your cart and try again.`);
+            Alert.alert('Price updated', `The total is now ${formatMoney(quote.total, cartCurrency, 2)}. Please review your cart and try again.`);
+            return;
+        }
+
+        if (usesStripe) {
+            await payWithStripe(cartPayload, promoCode);
             return;
         }
 
@@ -264,17 +364,11 @@ export default function CartScreen() {
             setLoading(true);
             try {
                 const placed = await placeOrders(paymentReference);
-                clearCart();
-                queryClient.invalidateQueries({ queryKey: ['orders-tab'] }); // the new booking shows on the Orders tab at once
-                handleRemovePromo();
-                setOrderNotes('');
-                tapSuccess();
-                Alert.alert(
+                completeBooking(
                     FREE_RESERVATIONS ? "Seat reserved! 🎉" : "Payment Successful! 🎉",
                     FREE_RESERVATIONS
                         ? `Your seats have been sent to the host${(placed.order_ids?.length || 1) > 1 ? 's' : ''}. No payment was needed.`
-                        : `Your seats have been sent to the host${(placed.order_ids?.length || 1) > 1 ? 's' : ''}.\nPayment: ${selectedOption?.name}\nRef: ${paymentReference.slice(0, 15)}...`,
-                    [{ text: "View Seats", onPress: () => router.replace('/(tabs)/orders') }]
+                        : `Your seats have been sent to the host${(placed.order_ids?.length || 1) > 1 ? 's' : ''}.\nPayment: ${selectedOption?.name}\nRef: ${paymentReference.slice(0, 15)}...`
                 );
             } catch (err: any) {
                 // The money was taken but the order could not be created: keep the reference and let them retry safely.
@@ -406,7 +500,7 @@ export default function CartScreen() {
                                     <View style={{ flex: 1 }}>
                                         <Text style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 21, color: palette.ink }} numberOfLines={2}>{title}</Text>
                                         <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: palette.muted, marginTop: 2 }}>
-                                            ₵{item.price.toFixed(2)} per seat{option ? ` · ${option}` : ''}
+                                            {formatMoney(item.price, itemCurrency(item), 2)} per seat{option ? ` · ${option}` : ''}
                                         </Text>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 }}>
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: palette.canvas, borderRadius: 9999, padding: 4 }}>
@@ -429,7 +523,7 @@ export default function CartScreen() {
                                                 </TouchableOpacity>
                                             </View>
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>₵{(item.price * item.quantity).toFixed(2)}</Text>
+                                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>{formatMoney(item.price * item.quantity, itemCurrency(item), 2)}</Text>
                                                 <TouchableOpacity onPress={() => removeFromCart(item.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Remove">
                                                     <Trash2 size={18} color="#C62828" />
                                                 </TouchableOpacity>
@@ -502,19 +596,19 @@ export default function CartScreen() {
                         <View style={{ gap: 8 }}>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                                 <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: palette.muted }}>Subtotal</Text>
-                                <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: palette.ink }}>₵{subtotal.toFixed(2)}</Text>
+                                <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: palette.ink }}>{formatMoney(subtotal, cartCurrency, 2)}</Text>
                             </View>
                             {appliedPromo ? (
                                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                                     <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: '#007A33' }}>Discount (-{appliedPromo.percent}%)</Text>
-                                    <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: '#007A33' }}>-₵{discount.toFixed(2)}</Text>
+                                    <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: '#007A33' }}>-{formatMoney(discount, cartCurrency, 2)}</Text>
                                 </View>
                             ) : null}
                         </View>
                         <View style={{ height: 1, backgroundColor: 'rgba(221,193,182,0.6)', marginVertical: 12 }} />
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Total</Text>
-                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 24, color: palette.accent }}>₵{total.toFixed(2)}</Text>
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 24, color: palette.accent }}>{formatMoney(total, cartCurrency, 2)}</Text>
                         </View>
                     </View>
                 </View>
@@ -542,8 +636,24 @@ export default function CartScreen() {
                     </Pressable>
                 </View>
 
+                {/* £ and $ events: paid on Stripe's own secure page */}
+                {usesStripe && (
+                    <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
+                        <Text style={sectionTitle}>Payment</Text>
+                        <View style={{ backgroundColor: '#FFF8F4', borderRadius: 22, borderWidth: 1.5, borderColor: 'rgba(194,83,39,0.3)', padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                            <View style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(194,83,39,0.18)', alignItems: 'center', justifyContent: 'center' }}>
+                                <CreditCard size={21} color={palette.accent} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Card or Apple Pay</Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: palette.muted, marginTop: 2 }}>You'll pay on the next screen, handled securely by Stripe. Your card details never touch YenDidii.</Text>
+                            </View>
+                        </View>
+                    </View>
+                )}
+
                 {/* Free reservations: no payment to choose */}
-                {FREE_RESERVATIONS && (
+                {freeCheckout && (
                     <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
                         <View style={{ backgroundColor: '#FFF8F4', borderRadius: 22, borderWidth: 1.5, borderColor: 'rgba(194,83,39,0.3)', padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                             <ShieldCheck size={20} color="#007A33" />
@@ -555,8 +665,8 @@ export default function CartScreen() {
                     </View>
                 )}
 
-                {/* Payment Method */}
-                {!FREE_RESERVATIONS && (
+                {/* Payment Method (Paystack, cedi events) */}
+                {!freeCheckout && !usesStripe && (
                 <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
                     <Text style={sectionTitle}>How would you like to pay?</Text>
                     {PAYMENT_OPTIONS.map((option) => {
@@ -613,7 +723,7 @@ export default function CartScreen() {
                     <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.ink, flex: 1 }} numberOfLines={1}>
                         {seatCount} {seatCount === 1 ? 'seat' : 'seats'} · dine-in at the host's home
                     </Text>
-                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 18, color: palette.accent }}>{FREE_RESERVATIONS ? 'Free' : `₵${total.toFixed(2)}`}</Text>
+                    <Text style={{ fontFamily: fonts.extrabold, fontSize: 18, color: palette.accent }}>{freeCheckout ? 'Free' : formatMoney(total, cartCurrency, 2)}</Text>
                 </View>
                 <TouchableOpacity
                     style={{ height: 56, borderRadius: 9999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: loading || !canSubmit ? '#D9C3B9' : palette.accent, ...(!loading && canSubmit ? { shadowColor: palette.accent, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.3, shadowRadius: 10, elevation: 5 } : {}) }}
@@ -625,21 +735,21 @@ export default function CartScreen() {
                         <ActivityIndicator color="white" />
                     ) : (
                         <>
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: '#FFFFFF' }}>{FREE_RESERVATIONS ? 'Reserve seat' : paymentMethod ? `Pay ₵${total.toFixed(2)}` : 'Choose how to pay'}</Text>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: '#FFFFFF' }}>{freeCheckout ? 'Reserve seat' : usesStripe || paymentMethod ? `Pay ${formatMoney(total, cartCurrency, 2)}` : 'Choose how to pay'}</Text>
                             {canSubmit ? <CheckCircle size={18} color="white" /> : null}
                         </>
                     )}
                 </TouchableOpacity>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 10 }}>
                     <ShieldCheck size={13} color={palette.muted} />
-                    <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted }}>{FREE_RESERVATIONS ? 'No payment needed' : 'Secure checkout, encrypted end-to-end'}</Text>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.muted }}>{freeCheckout ? 'No payment needed' : 'Secure checkout, encrypted end-to-end'}</Text>
                 </View>
             </View>
             </View>
 
             <ProcessLoader
                 visible={loading}
-                message={FREE_RESERVATIONS ? 'Reserving your seat...' : 'Processing Payment...'}
+                message={freeCheckout ? 'Reserving your seat...' : 'Processing Payment...'}
             />
         </SafeAreaView>
     );

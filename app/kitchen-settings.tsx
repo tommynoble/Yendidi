@@ -548,7 +548,7 @@ export default function KitchenSettingsScreen() {
                                 </View>
                             )}
                         </View>
-                        <Text style={helperStyle}>{phoneVerified ? 'To change your phone number, please contact support.' : 'Add your mobile number.'}</Text>
+                        <Text style={helperStyle}>{phoneVerified ? 'To change your phone number, email hello@yendidii.com.' : 'Add your mobile number.'}</Text>
                     </View>
 
                     {/* Email (read-only) */}

@@ -1,4 +1,5 @@
-import { differenceInCalendarDays, differenceInHours, differenceInMinutes, format, isSameDay } from 'date-fns';
+import { formatMoney } from '@/lib/money';
+import { differenceInCalendarDays, differenceInHours, differenceInMinutes, format, isSameDay, startOfDay } from 'date-fns';
 
 // A booking in YenDidii is a seat at a gathering on a day and time (the listing's order_deadline), not a take-away order.
 // So "Ready" can't always mean "come now": the host may mark things ready days before the gathering. These helpers decide what
@@ -28,16 +29,65 @@ export function bookingTiming(eventAt: Date | null, now: Date = new Date()) {
     return { scheduled: true, isFuture: msUntil > 0, comeNow: msUntil <= COME_NOW_WITHIN_HOURS * 60 * 60 * 1000 };
 }
 
-// For a gathering that is still some way off, "Cooking" and "Ready" are just the host preparing: to the guest the booking is
-// simply confirmed until the day comes.
+// A booking's steps: Placed (New) -> Confirmed (Accepted, the host's one tap) -> Doors open (by the clock, from a few hours
+// before the start) -> Completed (by itself, AUTO_COMPLETE_AFTER_HOURS after the start; see complete_finished_bookings in
+// supabase/migrations/20261209120000_auto_complete_bookings.sql). Older bookings may still say Cooking or Ready: they count as confirmed.
+export const CONFIRMED_STATUSES = ['Accepted', 'Cooking', 'Ready'];
+export const AUTO_COMPLETE_AFTER_HOURS = 4;
+
+// What the guest sees: 'Accepted' (confirmed) until close to the start, then 'Ready' (doors open). Never set by the host any more.
 export function displayStatusFor(status: string, eventAt: Date | null, now: Date = new Date()): string {
+    if (!CONFIRMED_STATUSES.includes(status)) return status;
     const t = bookingTiming(eventAt, now);
-    if (t.scheduled && !t.comeNow && (status === 'Cooking' || status === 'Ready')) return 'Accepted';
-    return status;
+    return t.scheduled && t.comeNow ? 'Ready' : 'Accepted';
 }
 
+// Doors are open: a confirmed booking, from COME_NOW_WITHIN_HOURS before the start until it completes.
 export const tableReadyNow = (status: string, eventAt: Date | null, now: Date = new Date()) =>
-    status === 'Ready' && bookingTiming(eventAt, now).comeNow;
+    displayStatusFor(status, eventAt, now) === 'Ready';
+
+// The gathering has started, so the host can finish the booking early or mark a guest as a no-show.
+export const hasStarted = (eventAt: Date | null, now: Date = new Date()) => !!eventAt && eventAt.getTime() <= now.getTime();
+
+// The host must accept a request by this time, or it expires and the guest is refunded: 24 hours after it was made, or 11:59 PM
+// the night before the dinner, whichever is first. Same rule as booking_reply_by() in the database.
+export function replyBy(createdAt: string | Date, eventAt: Date | null): Date {
+    const dayAfter = new Date(new Date(createdAt).getTime() + 24 * 60 * 60 * 1000);
+    if (!eventAt) return dayAfter;
+    const closes = startOfDay(eventAt);
+    return closes.getTime() < dayAfter.getTime() ? closes : dayAfter;
+}
+
+// "by 11:59 PM tonight", "by 3:15 PM tomorrow", "by 11:59 PM Fri, Dec 19". startOfDay is midnight, so show the minute before it.
+export function replyByLabel(d: Date, now: Date = new Date()): string {
+    const shown = d.getHours() === 0 && d.getMinutes() === 0 ? new Date(d.getTime() - 60 * 1000) : d;
+    const day = differenceInCalendarDays(shown, now);
+    return `${format(shown, 'h:mm a')} ${day <= 0 ? 'today' : day === 1 ? 'tomorrow' : format(shown, 'EEE, MMM d')}`;
+}
+
+// Why a booking was cancelled, in the guest's words (the server sets the reason).
+export function cancelReasonLabel(reason?: string | null): string {
+    if (reason === 'host_no_reply') return 'Expired';
+    if (reason === 'host_declined') return 'Declined';
+    if (reason === 'host_cancelled_event') return 'Event cancelled';
+    return 'Cancelled';
+}
+
+// What happened to the money for a cancelled booking, or null when there's nothing to say.
+export function refundLine(refundStatus?: string | null, amount?: number | null, currency?: string | null): string | null {
+    const cedis = formatMoney(amount || 0, currency, 2);
+    switch (refundStatus) {
+        case 'pending':
+        case 'processing': return `Full refund of ${cedis} on its way`;
+        case 'sent': return `Full refund of ${cedis} sent. It can take a few days to show.`;
+        case 'failed': return `Refund of ${cedis} delayed. We're on it.`;
+        case 'not_needed': return 'Free reservation, nothing was charged';
+        default: return null;
+    }
+}
+
+// When a confirmed booking completes by itself.
+export const autoCompletesAt = (eventAt: Date) => new Date(eventAt.getTime() + AUTO_COMPLETE_AFTER_HOURS * 60 * 60 * 1000);
 
 export const formatEventDate = (d: Date) => format(d, 'EEEE, d MMM');      // Saturday, 15 Nov
 export const formatEventTime = (d: Date) => format(d, 'h:mm a');          // 7:00 PM

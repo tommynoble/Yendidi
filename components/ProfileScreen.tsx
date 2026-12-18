@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Alert, RefreshControl, TextInput, Modal, Switch, Animated, Easing, Linking, AppState, LayoutAnimation, Pressable, useWindowDimensions } from 'react-native';
 import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, ChevronDown, ChevronUp, Settings, LogOut, ChevronRight, User, Phone, ShieldCheck, ChefHat, RefreshCw, MapPin, Clock, Utensils, Calendar, Navigation, X, Check, Camera, Pencil, Menu, Search, Star, Gem, Crown, CreditCard, Bell, Soup, Fish, Flame, Wallet, ArrowRightLeft } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, ChevronUp, Settings, LogOut, ChevronRight, User, Phone, ShieldCheck, ChefHat, RefreshCw, MapPin, Clock, Utensils, Calendar, Navigation, X, Check, Camera, Pencil, Menu, Search, Star, Gem, Crown, CreditCard, Bell, Soup, Fish, Flame, Wallet, ArrowRightLeft, LifeBuoy } from 'lucide-react-native';
+import { emailSupport, SUPPORT_EMAIL } from '@/lib/support';
+import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
@@ -26,6 +28,10 @@ import Reveal from '@/components/Reveal';
 import { copyText, shareText } from '@/lib/clipboard';
 import { shrinkForUpload, AVATAR_MAX_EDGE } from '@/lib/imageUpload';
 import { getCachedProfileScreen, loadProfileScreen, patchCachedProfile, clearProfileScreenCache } from '@/lib/profileScreenData';
+import { useHostApplicationDraft } from '@/lib/hostApplicationDraft';
+import StoolIcon from '@/components/StoolIcon';
+import HostApplicationStatusCard from '@/components/HostApplicationStatusCard';
+import HostApplicationNotYetCard from '@/components/HostApplicationNotYetCard';
 
 const FAVORITES_KEY = 'yendidii_favorites';
 
@@ -159,6 +165,8 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     }, [loading]);
 
     const [switchingMode, setSwitchingMode] = useState(false);
+    // A host application started on this phone but not sent yet: the button offers to continue it
+    const applicationDraft = useHostApplicationDraft();
     const pulseAnim = React.useRef(new Animated.Value(0.95)).current;
     const spinAnim = React.useRef(new Animated.Value(0)).current;
     const [loaderIconIndex, setLoaderIconIndex] = useState(0);
@@ -600,6 +608,12 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             action: () => router.push('/privacy-security')
         },
         {
+            id: 'help',
+            title: 'Help & Support',
+            icon: LifeBuoy,
+            action: () => emailSupport(isCookMode ? 'YenDidii host support' : 'YenDidii support')
+        },
+        {
             id: 'logout',
             title: 'Logout',
             icon: LogOut,
@@ -616,6 +630,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
         payment: { tile: '#ECFDF5', tint: '#047857', sub: isCookMode ? 'Your earnings and payouts' : 'Cards and mobile money' },
         notifications: { tile: '#FFF7F2', tint: '#B85226', sub: notificationsEnabled ? 'Push alerts are on' : 'Push alerts are off' },
         privacy: { tile: '#F4F4F5', tint: '#52372A', sub: 'Account security, data & deletion' },
+        help: { tile: '#FFF7F2', tint: '#B85226', sub: SUPPORT_EMAIL },
     };
 
     // Only approved hosts can switch between hosting and eating.
@@ -856,100 +871,26 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
 
                         </View>
                     ) : profile.cook_application_status === 'pending' ? (
-                        <View className="mx-6 mb-6 bg-brand-surface border border-[#F2DFD7] rounded-3xl p-5 shadow-sm">
-                            {/* Tap to show or hide the application details; collapsed by default while it's still under review */}
-                            <TouchableOpacity
-                                onPress={() => toggleSection(setShowKitchen)}
-                                activeOpacity={0.8}
-                                accessibilityRole="button"
-                                accessibilityState={{ expanded: showKitchen }}
-                                className={`flex-row items-center justify-between ${showKitchen ? 'mb-4 border-b border-gray-100 pb-4' : ''}`}
-                            >
-                                <View className="flex-1 pr-3">
-                                    <Text className="font-bold text-brand-ink text-card font-sans-bold">Kitchen Profile</Text>
-                                    <Text className="text-brand-muted text-meta font-sans">{showKitchen ? 'Waitlist preview' : `${pendingApp?.kitchen_name || 'Your application'} · tap to view`}</Text>
-                                </View>
-                                <View className="flex-row items-center gap-2">
-                                    <View className="bg-[#FFF1EC] px-3 py-1.5 rounded-full flex-row items-center gap-1.5 border border-[#F2DFD7]">
-                                        <Clock size={12} color={palette.accent} />
-                                        <Text className="text-clay-primary text-meta font-sans-semibold">Under Review</Text>
-                                    </View>
-                                    {showKitchen ? <ChevronUp size={20} color={palette.ink} /> : <ChevronDown size={20} color={palette.ink} />}
-                                </View>
-                            </TouchableOpacity>
-
-                            {showKitchen && (
-                            <View className="gap-4">
-                                <View className="flex-row items-start gap-3">
-                                    <View className="w-10 h-10 bg-[#FFF1EC] rounded-xl items-center justify-center mt-0.5">
-                                        <ChefHat size={20} color={palette.accent} />
-                                    </View>
-                                    <View className="flex-1">
-                                        <Text className="text-meta text-brand-muted font-sans uppercase tracking-wider mb-0.5">Kitchen Name</Text>
-                                        <Text className="font-semibold text-brand-ink text-card font-sans mt-0.5">{pendingApp?.kitchen_name || 'Loading...'}</Text>
-                                    </View>
-                                </View>
-
-                                <View className="flex-row items-start gap-3">
-                                    <View className="w-10 h-10 bg-green-50 rounded-xl items-center justify-center mt-0.5">
-                                        <Utensils size={20} color="#007A33" />
-                                    </View>
-                                    <View className="flex-1">
-                                        <Text className="text-meta text-brand-muted font-sans uppercase tracking-wider mb-0.5">Specialties</Text>
-                                        <View className="flex-row flex-wrap gap-1 mt-1">
-                                            {pendingApp?.specialties?.map((spec: string, i: number) => (
-                                                <View key={i} className="bg-gray-100 px-2 py-1 rounded-md">
-                                                    <Text className="text-brand-ink text-meta font-sans">{spec}</Text>
-                                                </View>
-                                            )) || <Text className="text-brand-ink text-body font-sans mt-0.5">...</Text>}
-                                        </View>
-                                    </View>
-                                </View>
-
-                                <View className="flex-row items-start gap-3">
-                                    <View className="w-10 h-10 bg-blue-50 rounded-xl items-center justify-center mt-0.5">
-                                        <Calendar size={20} color="#0066CC" />
-                                    </View>
-                                    <View className="flex-1">
-                                        <Text className="text-meta text-brand-muted font-sans uppercase tracking-wider mb-0.5">Hosting Plan</Text>
-                                        <Text className="text-brand-ink text-body font-sans mt-0.5 capitalize">
-                                            {pendingApp?.cooking_frequency?.replace('_', ' ') || '...'} • {pendingApp?.max_session_capacity || '-'} guests
-                                        </Text>
-                                    </View>
-                                </View>
-                            </View>
-                            )}
-                        </View>
+                        <HostApplicationStatusCard application={pendingApp} kitchenImageUrl={profile.kitchen_image_url} />
                     ) : profile.cook_application_status === 'rejected' ? (
-                        <TouchableOpacity
-                            className="mx-6 mb-6 bg-red-50 rounded-2xl p-4 border border-red-100 flex-row items-center justify-between active:scale-98"
-                            onPress={() => router.push('/onboarding/apply-to-cook')}
-                        >
-                            <View className="flex-row items-center gap-4 flex-1">
-                                <View className="w-12 h-12 rounded-full bg-brand-surface items-center justify-center">
-                                    <Settings size={22} color="#DC2626" />
-                                </View>
-                                <View className="flex-1">
-                                    <Text className="font-bold text-red-600 text-card font-sans-bold">Application Rejected</Text>
-                                    <Text className="text-red-600/70 text-meta font-sans" numberOfLines={1}>
-                                        {profile.cook_rejection_reason || 'Please edit and resubmit your details'}
-                                    </Text>
-                                </View>
-                            </View>
-                            <RefreshCw size={18} color="#DC2626" />
-                        </TouchableOpacity>
+                        <HostApplicationNotYetCard
+                            firstName={profile.full_name?.trim().split(' ')[0]}
+                            kitchenName={profile.kitchen_name}
+                            kitchenImageUrl={profile.kitchen_image_url}
+                            reason={profile.cook_rejection_reason}
+                        />
                     ) : (
                         <TouchableOpacity
                             className="mx-6 mb-6 bg-clay-primary rounded-2xl p-4 shadow-sm flex-row items-center justify-between active:scale-98"
                             onPress={() => router.push('/onboarding/apply-to-cook')}
                         >
-                            <View className="flex-row items-center gap-4">
+                            <View className="flex-row items-center gap-4 flex-1 mr-2">
                                 <View className="w-12 h-12 rounded-full bg-brand-surface/20 items-center justify-center">
-                                    <ChefHat size={24} color="white" />
+                                    <StoolIcon size={26} color="white" strokeWidth={1.6} />
                                 </View>
-                                <View>
-                                    <Text className="font-bold text-white text-card font-sans-bold">Apply to Host</Text>
-                                    <Text className="text-white/80 text-meta font-sans">Share your meals & earn from your kitchen</Text>
+                                <View className="flex-1">
+                                    <Text className="font-bold text-white text-card font-sans-bold" numberOfLines={1}>{applicationDraft ? 'Continue your application' : 'Apply to Host'}</Text>
+                                    <Text className="text-white/80 text-meta font-sans" numberOfLines={2}>{applicationDraft ? `You're on question ${applicationDraft.card + 1} of 12. Pick up where you left off` : 'Share your meals & earn from your kitchen'}</Text>
                                 </View>
                             </View>
                             <ChevronRight size={20} color="white" />
@@ -1221,7 +1162,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                         <Text className="text-brand-muted text-micro font-sans-medium tracking-widest uppercase">
                             GYE NYAME • EXCEPT GOD
                         </Text>
-                        <Text className="text-brand-muted text-micro font-sans mt-1">Version 1.0.0</Text>
+                        <Text className="text-brand-muted text-micro font-sans mt-1">Version {Constants.expoConfig?.version ?? ''}</Text>
                     </View>
                     </Reveal>
                 </Animated.ScrollView>

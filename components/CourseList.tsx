@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text } from 'react-native';
-import { palette, type, fonts } from '@/constants/theme';
+import { palette, type, fonts, cardShadow } from '@/constants/theme';
 
 export type Course = {
     title: string;
@@ -17,7 +17,7 @@ export type Course = {
 export default function CourseList({ courses }: { courses: Course[] }) {
     return (
         // One card for the whole menu; a thin line, not a gap, separates the courses. The featured course stands out by its dark number and brown title.
-        <View style={{ backgroundColor: '#FDFAF8', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 }}>
+        <View style={{ ...cardShadow, backgroundColor: '#FDFAF8', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 4 }}>
             {courses.map((c, i) => (
                 <View
                     key={`${c.title}-${i}`}

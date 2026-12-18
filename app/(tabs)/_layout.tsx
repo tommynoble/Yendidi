@@ -2,7 +2,7 @@ import React, { useCallback, useRef } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { View, Text, Animated, Easing, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Compass, Plus, LayoutDashboard, MessageCircle } from 'lucide-react-native';
+import { Compass, Plus, LayoutDashboard, MessageCircle, Settings } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Image } from '@/components/AppImage';
 import { supabase } from '@/lib/supabase';
@@ -152,8 +152,9 @@ export default function TabLayout() {
 
   const MeIcon = useCallback(({ color, focused }: { color: string; focused: boolean }) => (
     <View className="items-center justify-center" style={{ width: s(64) }}>
-      <ProfileOutlineIcon size={s(24)} color={color} strokeWidth={focused ? 2 : 1.75} />
-      <Text numberOfLines={1} style={{ color, fontSize: 10, fontWeight: focused ? '600' : '500', marginTop: 2 }}>Profile</Text>
+      {/* The host's profile and account page: a gear, called Settings, so it isn't confused with the Kitchen tab */}
+      <Settings size={s(22)} color={color} strokeWidth={focused ? 2 : 1.5} />
+      <Text numberOfLines={1} style={{ color, fontSize: 10, fontWeight: focused ? '600' : '500', marginTop: 2 }}>Settings</Text>
     </View>
   ), []);
 

@@ -17,7 +17,7 @@ export const MIN_GAP_DAYS = 2;
 export const MAX_SESSIONS = 2;
 // Each cook day has a pool of this many total servings to split across
 // however many dishes the cook attaches to it — not 6 servings per dish.
-export const SESSION_SERVING_CAP = 6;
+export const SESSION_SERVING_CAP = 20;
 
 export function nextDateForWeekday(weekday: number): Date {
     const today = new Date();

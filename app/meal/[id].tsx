@@ -6,7 +6,9 @@ import { ArrowLeft, Share, Heart, Clock, ChevronRight, MapPin, Navigation, Star,
 import { LinearGradient } from 'expo-linear-gradient';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
-import { useAppStore } from '@/lib/store';
+import { useAppStore, itemCurrency } from '@/lib/store';
+import { confirmCartCurrency } from '@/lib/cartCurrency';
+import { formatMoney } from '@/lib/money';
 import { format } from 'date-fns';
 import { formatPotCountdown } from '@/lib/countdown';
 import { getDishImage } from '@/constants/Images';
@@ -54,7 +56,8 @@ const useListings = (dishName: string) => {
                 .eq('available', true);
 
             if (error) throw error;
-            return data || [];
+            // Paused or cancelled events are not offered to guests
+            return (data || []).filter((l: any) => l.is_active !== false && !l.cancelled_at);
         },
         enabled: !!dishName,
     });
@@ -149,22 +152,29 @@ export default function MealDetailScreen() {
     }
 
     const minPrice = listings.length > 0 ? Math.min(...listings.map((l: any) => Number(l.price))) : 0;
+    // The "from" price is written in the currency of the dinner that has it.
+    const minPriceCurrency = listings.find((l: any) => Number(l.price) === minPrice)?.currency;
+    const cartCurrency = cartItems.length > 0 ? itemCurrency(cartItems[0]) : undefined;
     const ratedListings = listings.filter((l: any) => l.profiles?.rating);
     const avgRating = ratedListings.length > 0
         ? (ratedListings.reduce((sum: number, l: any) => sum + Number(l.profiles.rating), 0) / ratedListings.length).toFixed(1)
         : null;
     const totalServed = listings.reduce((sum: number, l: any) => sum + (l.profiles?.served_count || 0), 0);
 
-    const handleQuickAdd = (cookItem: any) => {
+    const handleQuickAdd = async (cookItem: any) => {
         const qty = quantities[cookItem.id] || 1;
-        addToCart({
+        // A cart is paid in one currency: if it holds seats in another, ask before replacing them.
+        if (!(await confirmCartCurrency(cookItem.currency))) return;
+        const added = addToCart({
             id: cookItem.id,
             name: cookItem.title,
             image: cookItem.image || mainDish.base_image_url,
             price: Number(cookItem.price),
             cookId: cookItem.cook_id,
             cookName: cookItem.profiles?.kitchen_name || cookItem.profiles?.full_name || 'Host',
+            currency: cookItem.currency,
         }, qty);
+        if (!added) return;
 
         setCartToast({ visible: true, message: `${qty}x ${cookItem.title} added to your cart.` });
     };
@@ -272,7 +282,7 @@ export default function MealDetailScreen() {
                                 {minPrice > 0 ? (
                                     <>
                                         <Text className="text-[10px] text-text-sub font-sans mb-0.5">Starting from</Text>
-                                        <Text className="text-2xl font-bold text-text-main font-sans-bold">₵{minPrice.toFixed(2)}</Text>
+                                        <Text className="text-2xl font-bold text-text-main font-sans-bold">{formatMoney(minPrice, minPriceCurrency, 2)}</Text>
                                     </>
                                 ) : (
                                     <Text className="text-sm font-bold text-text-main font-sans-bold">N/A</Text>
@@ -332,7 +342,7 @@ export default function MealDetailScreen() {
                                                     <Star size={10} color="#D97706" fill="#D97706" />
                                                     <Text className="text-[10px] font-bold text-amber-700 font-sans-bold uppercase">Top Rated Host</Text>
                                                 </View>
-                                                <Text className="font-bold text-text-main text-lg font-sans-bold">₵{cookItem.price}</Text>
+                                                <Text className="font-bold text-text-main text-lg font-sans-bold">{formatMoney(cookItem.price, cookItem.currency)}</Text>
                                             </View>
 
                                             <Text className="font-bold text-text-main text-lg font-sans-bold leading-tight" numberOfLines={1}>
@@ -357,11 +367,6 @@ export default function MealDetailScreen() {
 
                                             {!cookItem.order_deadline && (
                                                 <>
-                                                    <View className="flex-row items-center gap-1 mt-1">
-                                                        <Clock size={12} color="#6B7280" />
-                                                        <Text className="text-xs text-text-sub font-sans">{cookItem.prep_time_minutes || 30} min</Text>
-                                                    </View>
-
                                                     <View className="flex-row items-center gap-1 mt-1">
                                                         <View className="w-4 h-4 rounded-full bg-green-100 items-center justify-center">
                                                             <Text className="text-green-700 text-[8px] font-bold">✓</Text>
@@ -388,7 +393,7 @@ export default function MealDetailScreen() {
                                     })()}
 
                                     <View className="flex-row items-center justify-between border-t border-gray-50 pt-4">
-                                        <Text className="text-text-main font-bold text-xl font-sans-bold">₵{cookItem.price}</Text>
+                                        <Text className="text-text-main font-bold text-xl font-sans-bold">{formatMoney(cookItem.price, cookItem.currency)}</Text>
 
                                         <View className="flex-row items-center gap-3">
                                             <View className="flex-row items-center bg-gray-50 rounded-xl px-2 py-1 border border-gray-100">
@@ -450,7 +455,7 @@ export default function MealDetailScreen() {
                             </View>
 
                             <View className="flex-row items-center gap-2">
-                                <Text className="text-white text-lg font-bold font-sans-bold">₵{getCartTotal().toFixed(2)}</Text>
+                                <Text className="text-white text-lg font-bold font-sans-bold">{formatMoney(getCartTotal(), cartCurrency, 2)}</Text>
                                 <ChevronRight size={20} color="white" />
                             </View>
                         </LinearGradient>
