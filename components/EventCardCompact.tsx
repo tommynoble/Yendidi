@@ -26,7 +26,7 @@ type Props = {
 };
 
 // Small listing card for sideways rows: photo with the like heart and a short days-left badge, host location, title,
-// description, date, then seats left and price with a reserve button.
+// date, description, then seats left and price with a reserve button.
 export default function EventCardCompact({ item, saved, onToggleSaved, animatingLike = false, onPress, width = IS_TABLET ? 280 : CONTENT_W * 0.5 }: Props) {
     return (
         <View
@@ -61,39 +61,21 @@ export default function EventCardCompact({ item, saved, onToggleSaved, animating
                 <Text style={{ fontFamily: 'PlusJakartaSans_700Bold', fontSize: 10, color: 'white' }}>{formatPotCountdownCompactBadge(item.order_deadline)}</Text>
               </View>
             )}
-            {item.order_deadline && isPotCountdownActive(item.order_deadline) && (
-              <View
-                style={{
-                  position: 'absolute',
-                  left: 8,
-                  bottom: 8,
-                  maxWidth: '92%',
-                  height: 24,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 4,
-                  paddingHorizontal: 10,
-                  borderRadius: 9999,
-                  backgroundColor: 'rgba(251,245,242,0.95)',
-                  shadowColor: '#000',
-                  shadowOffset: { width: 0, height: 1 },
-                  shadowOpacity: 0.05,
-                  shadowRadius: 2,
-                  elevation: 1,
-                }}
-              >
-                <CalendarIcon size={12} color={palette.accent} strokeWidth={2.25} />
-                <Text style={{ ...type.micro, color: palette.accent, flexShrink: 1 }} numberOfLines={1}>
-                  {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
-                </Text>
-              </View>
-            )}
           </View>
           <View style={{ padding: 12, flex: 1 }}>
             <View style={{ marginBottom: 4 }}>
               <HostRow compact showAvatar={false} showName={false} location={item.location_text?.trim()} />
             </View>
             <Text style={{ ...type.cardTitleSmall, color: palette.ink }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
+            {/* When: right under the title (was a badge on the photo) */}
+            {!!item.order_deadline && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
+                <CalendarIcon size={12} color={palette.accent} strokeWidth={2.25} />
+                <Text style={{ ...type.micro, color: palette.accent, flexShrink: 1 }}>
+                  {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
+                </Text>
+              </View>
+            )}
             <View style={{ flexGrow: 1, marginTop: 3 }}>
               {!!item.description?.trim() && (
                 <Text style={{ ...type.meta, color: palette.bodyText }} numberOfLines={2} ellipsizeMode="tail">{item.description.trim()}</Text>
