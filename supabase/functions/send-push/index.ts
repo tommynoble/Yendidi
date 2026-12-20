@@ -1,8 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
+import { sendEmail, guestReminderEmail, bookingConfirmedEmail, hostReminderEmail, hostNewBookingEmail, newMessageEmail, type GuestEventEmail, type HostGuest } from '../_shared/emails.ts';
+import { messageEmailDue } from '../_shared/throttle.ts';
 
 // Fired by Database Webhooks (orders/UPDATE, cook_applications/UPDATE,
-// meal_sessions/INSERT, messages/INSERT, event_reminders/INSERT) configured in the Supabase dashboard — this is why
+// meal_sessions/INSERT, messages/INSERT, event_reminders/INSERT, promo_pushes/INSERT) configured in the Supabase dashboard — this is why
 // the payload shape is the generic { table, type, record, old_record } that
 // Supabase webhooks send, rather than something custom per caller.
 const supabase = createClient(
@@ -176,6 +178,7 @@ async function sendReminder(r: { kind: string; user_id: string; listing_id: stri
     const time = formatTime(eventAt, shownAt);
     if (r.kind === 'guest_24h') {
         await sendToUsers([r.user_id], `Coming up: ${dish}`, `${host} is expecting you on ${when}. Your pass and directions are in the app.`, { openOrder: r.order_id });
+        if (r.order_id) await emailGuest(r.user_id, r.order_id, 'reminder');
     } else if (r.kind === 'guest_3h') {
         await sendToUsers([r.user_id], `Doors open at ${time}`, `${dish} with ${host}. Tap for your pass and directions.`, { openOrder: r.order_id });
     } else if (r.kind === 'host_24h' || r.kind === 'host_3h') {
@@ -190,10 +193,198 @@ async function sendReminder(r: { kind: string; user_id: string; listing_id: stri
         const guests = `${seats} ${seats === 1 ? 'guest' : 'guests'}`;
         if (r.kind === 'host_24h') {
             await sendToUsers([r.user_id], `Coming up: ${dish}`, `${guests} booked for ${when}. Check their notes and allergies in Bookings.`, { openHostBookings: true });
+            await emailHostReminder(r.user_id, r.listing_id);
         } else {
             await sendToUsers([r.user_id], `Guests arrive at ${time}`, `${guests} booked for ${dish}. Have a great event!`, { openHostBookings: true });
         }
     }
+}
+
+// "Almost full" and "New near you" (supabase/migrations/20261218120000_promo_pushes.sql). The job already checked the
+// opt-in, quiet hours and the weekly cap; this only writes and sends them.
+async function sendPromo(r: { kind: string; user_id: string; listing_id: string | null; payload: any }) {
+    if (r.kind === 'almost_full' && r.listing_id) {
+        const { host, dish, eventAt, shownAt } = await listingContext(r.listing_id);
+        const left = Number(r.payload?.seats_left) || 0;
+        if (left < 1) return;
+        const when = eventAt ? ` · ${formatEvent(eventAt, shownAt)}` : '';
+        await sendToUsers([r.user_id], `Only ${left} ${left === 1 ? 'seat' : 'seats'} left`, `${dish} with ${host}${when}. Book before it's full.`, { openListing: r.listing_id });
+    } else if (r.kind === 'nearby_weekly') {
+        const count = Number(r.payload?.count) || 0;
+        if (count < 1) return;
+        const first = String(r.payload?.first_title || '').trim();
+        await sendToUsers(
+            [r.user_id],
+            count === 1 ? 'A new table near you' : `${count} new tables near you this week`,
+            first ? (count === 1 ? `${first} just opened. Take a look before the seats go.` : `Including ${first}. Take a look before the seats go.`) : 'Take a look before the seats go.',
+            r.listing_id ? { openListing: r.listing_id } : {},
+        );
+    }
+}
+
+// ---------- emails (see ../_shared/emails.ts) ----------
+
+// Each booking keeps the platform fee it was made at (orders.platform_fee_percent, 20% today).
+// Keep in step with lib/earnings.ts and constants/guestQuestions.ts (the dietary answers) in the app.
+const PLATFORM_FEE_PERCENT = 20;
+const DIETARY_LABELS: Record<string, string> = { nuts: 'Nuts', shellfish: 'Shellfish', gluten: 'Gluten', dairy: 'Dairy', eggs: 'Eggs', halal: 'Halal', vegetarian: 'Vegetarian', vegan: 'Vegan' };
+const CONFIRMED = ['Accepted', 'Cooking', 'Ready'];
+const one = (v: any) => (Array.isArray(v) ? v[0] : v);
+
+// The address someone signed up with (phone-only accounts have none, and simply get no email).
+async function emailOf(userId: string): Promise<string | null> {
+    try {
+        const { data } = await supabase.auth.admin.getUserById(userId);
+        return data?.user?.email || null;
+    } catch {
+        return null;
+    }
+}
+
+// "Sunday 27 December, 3:00 PM" / "Sunday 27 December" / "3:00 PM", on the host's own clock when we have it.
+function emailWhen(eventAt: Date, shownAt: Date | null) {
+    const zone = shownAt ? 'UTC' : 'Africa/Accra';
+    const d = shownAt ?? eventAt;
+    const date = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: zone }).format(d).replace(',', '');
+    const time = formatTime(eventAt, shownAt).toUpperCase();
+    return { whenLong: `${date}, ${time}`, dateShort: date, time };
+}
+
+// Everything a guest's email shows about their booking. Null when the event has no time (older listings).
+async function guestEventEmailData(orderId: string): Promise<GuestEventEmail | null> {
+    const { data: order } = await supabase
+        .from('orders')
+        .select('id, order_items (quantity, listing_id)')
+        .eq('id', orderId)
+        .single();
+    const items: any[] = Array.isArray(order?.order_items) ? order!.order_items : [];
+    const listingId = items[0]?.listing_id;
+    if (!order || !listingId) return null;
+    const { host, dish, eventAt, shownAt } = await listingContext(listingId);
+    if (!eventAt) return null;
+    const [{ data: listing }, { data: spot }] = await Promise.all([
+        supabase.from('listings').select('image, location_text').eq('id', listingId).single(),
+        supabase.from('listing_locations').select('location_full, latitude, longitude').eq('listing_id', listingId).maybeSingle(),
+    ]);
+    const image = String(listing?.image || '').split(',')[0].trim() || null;
+    const seats = items.reduce((n, i) => n + (i.quantity || 1), 0) || 1;
+    return {
+        orderId, title: dish, host, image,
+        ...emailWhen(eventAt, shownAt),
+        address: spot?.location_full || null,
+        area: listing?.location_text || null,
+        directionsUrl: spot ? `https://www.google.com/maps/dir/?api=1&destination=${spot.latitude},${spot.longitude}` : null,
+        seats,
+        passCode: `YD-${String(orderId).replace(/-/g, '').slice(0, 6).toUpperCase()}`, // same as the pass in the app
+        eventStart: eventAt,
+    };
+}
+
+async function emailGuest(userId: string, orderId: string, kind: 'reminder' | 'confirmed') {
+    const to = await emailOf(userId);
+    if (!to) return;
+    const data = await guestEventEmailData(orderId);
+    if (!data) return;
+    await sendEmail(to, kind === 'reminder' ? guestReminderEmail(data) : bookingConfirmedEmail(data));
+}
+
+async function emailHostReminder(hostId: string, listingId: string) {
+    const to = await emailOf(hostId);
+    if (!to) return;
+    const { dish, eventAt, shownAt } = await listingContext(listingId);
+    if (!eventAt) return;
+    const { data: rows } = await supabase
+        .from('order_items')
+        .select('quantity, orders!inner(id, user_id, status, notes, total, discount_amount, currency, platform_fee_percent)')
+        .eq('listing_id', listingId)
+        .in('orders.status', CONFIRMED)
+        .limit(100);
+    // One line per booking (a booking can hold several seats)
+    const byOrder = new Map<string, { userId: string; seats: number; note: string | null; gross: number; fee: number; currency: string | null }>();
+    (rows || []).forEach((r: any) => {
+        const o = one(r.orders);
+        const cur = byOrder.get(o.id) || { userId: o.user_id, seats: 0, note: o.notes || null, gross: Number(o.total || 0) + Number(o.discount_amount || 0), fee: Number(o.platform_fee_percent ?? PLATFORM_FEE_PERCENT), currency: o.currency || null };
+        cur.seats += r.quantity || 1;
+        byOrder.set(o.id, cur);
+    });
+    const bookings = [...byOrder.values()];
+    if (bookings.length === 0) return;
+    const userIds = [...new Set(bookings.map((b) => b.userId))];
+    const [{ data: people }, { data: diets }, { data: listing }] = await Promise.all([
+        supabase.from('profiles').select('id, full_name').in('id', userIds),
+        supabase.from('guest_dietary').select('user_id, needs').in('user_id', userIds),
+        supabase.from('listings').select('currency').eq('id', listingId).single(),
+    ]);
+    // "Ama Owusu" -> "Ama O.": enough for the door, without full names in an inbox
+    const nameOf = (id: string) => {
+        const parts = String((people || []).find((p: any) => p.id === id)?.full_name || 'Guest').trim().split(/\s+/);
+        return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+    };
+    const needsOf = (id: string) => (((diets || []).find((d: any) => d.user_id === id)?.needs || []) as string[]).map((n) => DIETARY_LABELS[n]).filter(Boolean);
+    const guests: HostGuest[] = bookings.map((b) => ({ name: nameOf(b.userId), seats: b.seats, needs: needsOf(b.userId), note: b.note }));
+    const gross = bookings.reduce((n, b) => n + b.gross, 0);
+    const currency = bookings.find((b) => b.currency)?.currency || listing?.currency || null;
+    const seats = guests.reduce((n, g) => n + g.seats, 0);
+    const net = bookings.reduce((n, b) => n + b.gross * (1 - b.fee / 100), 0);
+    const rates = [...new Set(bookings.map((b) => b.fee))];
+    const feeName = rates.length === 1 ? `the ${rates[0]}% platform fee` : 'the platform fee';
+    const earnings = gross > 0 ? money(net, currency) : null;
+    await sendEmail(to, hostReminderEmail({
+        title: dish, ...emailWhen(eventAt, shownAt), guests,
+        earnings,
+        earningsNote: earnings ? `${seats} ${seats === 1 ? 'seat' : 'seats'}, after ${feeName}. Paid out after the event.` : null,
+    }));
+}
+
+// "Ama Owusu" -> "Ama O.": enough to recognise them, without full names in an inbox.
+function shortName(fullName: string | null | undefined, fallback = 'Guest'): string {
+    const parts = String(fullName || fallback).trim().split(/\s+/);
+    return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+}
+
+// A guest has just booked: email the host, so they see it and accept it even with notifications switched off.
+async function emailHostNewBooking(orderId: string, hostId: string) {
+    const to = await emailOf(hostId);
+    if (!to) return;
+    const { data: order } = await supabase
+        .from('orders')
+        .select('user_id, total, discount_amount, platform_fee_percent, currency, notes, order_items (quantity, listing_id)')
+        .eq('id', orderId)
+        .single();
+    if (!order) return;
+    const items: any[] = Array.isArray(order.order_items) ? order.order_items : [];
+    const listingId = items[0]?.listing_id;
+    if (!listingId) return;
+    const seats = items.reduce((n, i) => n + (i.quantity || 1), 0) || 1;
+    const [{ dish, eventAt, shownAt }, { data: guest }, { data: listing }] = await Promise.all([
+        listingContext(listingId),
+        supabase.from('profiles').select('full_name').eq('id', order.user_id).single(),
+        supabase.from('listings').select('currency').eq('id', listingId).single(),
+    ]);
+    const gross = Number(order.total || 0) + Number(order.discount_amount || 0);
+    const fee = Number(order.platform_fee_percent ?? PLATFORM_FEE_PERCENT);
+    const earnings = gross > 0 ? money(gross * (1 - fee / 100), order.currency || listing?.currency || null) : null;
+    await sendEmail(to, hostNewBookingEmail({
+        title: dish,
+        guestName: shortName(guest?.full_name),
+        seats,
+        whenLong: eventAt ? emailWhen(eventAt, shownAt).whenLong : null,
+        earnings,
+        earningsNote: earnings ? `${seats} ${seats === 1 ? 'seat' : 'seats'}, after the ${fee}% platform fee. Paid out after the event.` : null,
+        note: order.notes || null,
+    }));
+}
+
+// A new chat message: email the person it was sent to, at most once per chat per hour (see _shared/throttle.ts).
+async function emailNewMessage(conv: { id: string; guest_id: string; cook_id: string }, body: string, recipientId: string, senderName: string) {
+    const column = recipientId === conv.cook_id ? 'cook_emailed_at' : 'guest_emailed_at';
+    const { data: row } = await supabase.from('conversations').select(column).eq('id', conv.id).single();
+    if (!messageEmailDue((row as any)?.[column] ?? null, new Date())) return;
+    const to = await emailOf(recipientId);
+    if (!to) return;
+    // Stamp first, so two messages arriving together send one email, not two.
+    await supabase.from('conversations').update({ [column]: new Date().toISOString() }).eq('id', conv.id);
+    await sendEmail(to, newMessageEmail({ senderName, body, conversationId: conv.id }));
 }
 
 const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -230,6 +421,8 @@ Deno.serve(async (req) => {
             if (copy) {
                 await sendToUsers([record.user_id], copy.title, copy.body, { orderId: record.id });
             }
+            // The host accepted: a confirmation email with the details and a calendar file
+            if (record.status === 'Accepted') await emailGuest(record.user_id, record.id, 'confirmed');
             // The host let a request run out: a gentle nudge, so it doesn't happen again
             if (record.status === 'Cancelled' && record.cancellation_reason === 'host_no_reply' && record.cook_id) {
                 await sendToUsers(
@@ -254,11 +447,18 @@ Deno.serve(async (req) => {
                 `${guestName} booked ${seats} ${seats === 1 ? 'seat' : 'seats'} for ${dish}${eventAt ? ` on ${formatEvent(eventAt, shownAt)}` : ''}.`,
                 { orderId: record.id }
             );
+            // Many hosts switch notifications off, so the booking also goes by email. A failed email never stops the push.
+            try { await emailHostNewBooking(record.id, record.cook_id); } catch (err) { console.error('new booking email failed', err); }
         }
 
         // An event reminder is due (24 hours or 3 hours before)
         if (table === 'event_reminders' && type === 'INSERT') {
             await sendReminder(record);
+        }
+
+        // Almost full / New near you
+        if (table === 'promo_pushes' && type === 'INSERT') {
+            await sendPromo(record);
         }
 
         if (
@@ -295,6 +495,11 @@ Deno.serve(async (req) => {
                 // record.body was already stripped of phone numbers / emails / links by the database trigger.
                 const senderName = (record.sender_id === conv.cook_id && sender?.kitchen_name) || sender?.full_name || 'New message';
                 await sendToUsers([recipientId], senderName, String(record.body).slice(0, 140), { conversationId: conv.id });
+                // And by email, for people with notifications off: a host shows as their kitchen, a guest by first name only.
+                const emailSender = record.sender_id === conv.cook_id
+                    ? (sender?.kitchen_name || sender?.full_name || 'Your host')
+                    : String(sender?.full_name || 'A guest').trim().split(/\s+/)[0];
+                try { await emailNewMessage(conv, String(record.body || ''), recipientId, emailSender); } catch (err) { console.error('message email failed', err); }
             }
         }
 
