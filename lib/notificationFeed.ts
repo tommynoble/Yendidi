@@ -20,7 +20,7 @@ export type NotificationItem = {
     createdAt: Date;
     image: string | null;
     unread: boolean;
-    /** Host mode only: the booking this is about and who made it, so the row can offer Accept, Decline and Message. */
+    /** The booking this is about. Guest mode: tapping opens its Seat details. Host mode: the row also offers Accept, Decline and Message. */
     orderId?: string;
     guestId?: string | null;
 };
@@ -211,6 +211,7 @@ export function useNotificationFeed() {
                     createdAt: updatedAt,
                     image: other?.kitchen_image_url || other?.avatar_url || null,
                     unread: !read.has(id) && updatedAt.getTime() > cutoffMs,
+                    orderId: o.id as string,
                 };
             })
             .filter((n): n is NotificationItem => n !== null);

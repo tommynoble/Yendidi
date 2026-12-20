@@ -178,8 +178,10 @@ export default function NotificationsScreen() {
     },
   } : undefined;
 
+  // A guest's update opens that booking's Seat details (why it was cancelled, the pass, directions); a host's opens Bookings.
   const open = (item: NotificationItem) => {
     markRead(item.id);
+    if (mode === 'guest' && item.orderId) { router.push(`/order/${item.orderId}`); return; }
     router.push('/(tabs)/orders');
   };
 
