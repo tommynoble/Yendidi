@@ -25,16 +25,16 @@ const cardWidth = IS_TABLET ? width / 2 : width;
 // The photo is sized from the phone's height so the top of the next card always peeks in under this one (a hint to scroll).
 // Measured on an iPhone Pro Max: the first card of a section starts ~236pt below the top safe area (header, search, chips,
 // section title), the tab bar takes ~54pt above the bottom safe area, cards are 36pt apart, and the card without its photo
-// is ~249pt tall. The photo gets whatever is left after a 56pt peek, between 150 (small phones) and 210 (the full size).
+// is ~233pt tall. The photo gets whatever is left after a 56pt peek, between 166 (small phones) and 226 (the full size).
 const PEEK = 56;
 const ABOVE_CARD = 236;
 const TAB_BAR = 54;
 const CARD_GAP = 36;
-const CARD_WITHOUT_PHOTO = 249;
+const CARD_WITHOUT_PHOTO = 233;
 export function cardPhotoHeight(screenHeight: number, safeTop: number, safeBottom: number): number {
-    if (IS_TABLET) return 210;
+    if (IS_TABLET) return 226;
     const room = screenHeight - safeTop - ABOVE_CARD - safeBottom - TAB_BAR - CARD_GAP - PEEK - CARD_WITHOUT_PHOTO;
-    return Math.round(Math.max(150, Math.min(210, room)));
+    return Math.round(Math.max(166, Math.min(226, room)));
 }
 
 type Props = {
@@ -87,13 +87,13 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                   <View style={{ paddingHorizontal: 14, paddingBottom: 12, paddingTop: 0 }}>
                   {/* Where, above the title */}
                   {!!item.location_text?.trim() && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
                       <MapPin size={13} color={palette.accent} strokeWidth={2.25} />
                       <Text style={{ ...type.meta, fontSize: 12.5, lineHeight: 17, fontFamily: fonts.medium, color: palette.muted, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">{item.location_text.trim()}</Text>
                     </View>
                   )}
                   {/* Title left, price right */}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: item.location_text?.trim() ? 16 : 12 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: item.location_text?.trim() ? 12 : 8 }}>
                     {/* Title with the date right under it, on the left; the price sits beside them */}
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{tidyTitle(item.title || item.name)}</Text>
@@ -121,12 +121,12 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                       onPress={() => onPress()}
                       activeOpacity={0.85}
                       accessibilityLabel="Book a seat"
-                      style={{ marginTop: 18, paddingVertical: 11, borderRadius: 10, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ marginTop: 14, paddingVertical: 11, borderRadius: 10, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
                     >
                       <Text style={{ ...type.body, fontSize: 14, lineHeight: 19, fontFamily: fonts.semibold, color: 'white' }} numberOfLines={1}>Book a Seat</Text>
                     </TouchableOpacity>
                   ) : (
-                    <View style={{ marginTop: 18, paddingVertical: 11, borderRadius: 10, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
+                    <View style={{ marginTop: 14, paddingVertical: 11, borderRadius: 10, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
                       <Text style={{ ...type.body, fontSize: 14, lineHeight: 19, fontFamily: fonts.semibold, color: palette.muted }} numberOfLines={1}>{item.portions_available === 0 ? 'Fully booked' : 'Booking closed'}</Text>
                     </View>
                   )}
@@ -142,7 +142,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     const second = guests[1]?.name;
                     const others = Math.max(0, taken - 2);
                     return (
-                      <View style={{ marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                      <View style={{ marginTop: 12, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                         {/* The people */}
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
                           {guests.length === 0 && taken === 0 ? (
