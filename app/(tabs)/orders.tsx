@@ -6,6 +6,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
+import { checkinCopy, passCodeOf, type CheckinResult } from '@/lib/checkin';
+import { tapSuccess, tapWarning } from '@/lib/haptics';
 import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen, UserCheck } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
@@ -294,6 +296,36 @@ export default function OrdersScreen() {
         }
     };
 
+    // Check a guest in at the door, inside the app: the host matches the code on the guest's pass, then the server checks
+    // it (this host's event, accepted, not already used) and stamps it once. Same check as scanning the pass QR.
+    const checkInGuest = async (orderId: string) => {
+        setUpdatingId(orderId);
+        let result: CheckinResult;
+        try {
+            const { data, error } = await supabase.rpc('check_in_guest', { p_order_id: orderId });
+            result = error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
+        } catch {
+            result = { status: 'connection_error' };
+        } finally {
+            setUpdatingId(null);
+        }
+        const copy = checkinCopy(result);
+        if (result.status === 'checked_in') tapSuccess(); else tapWarning();
+        Alert.alert(copy.title, copy.body);
+        fetchOrders();
+    };
+
+    const handleCheckIn = (orderId: string, guestName: string, seats: number) => {
+        Alert.alert(
+            `Check in ${guestName}?`,
+            `Their pass should show ${passCodeOf(orderId)}.\n${seats} ${seats === 1 ? 'seat' : 'seats'}. A pass can only be checked in once.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Check in', onPress: () => checkInGuest(orderId) },
+            ],
+        );
+    };
+
     const handleNoShow = (orderId: string, guestName: string) => {
         Alert.alert(`${guestName} didn't come?`, "We'll mark them as a no-show. Your payout isn't affected, and they won't be asked to review this table. You can undo this until the booking finishes.", [
             { text: 'Cancel', style: 'cancel' },
@@ -483,6 +515,20 @@ export default function OrdersScreen() {
                             Arrived at {format(arrivedAt, 'h:mm a')}
                         </Text>
                     </View>
+                )}
+                {/* At the door: check the guest in after matching the code on their pass */}
+                {CONFIRMED_STATUSES.includes(item.status) && !arrivedAt && (
+                    <TouchableOpacity
+                        onPress={() => handleCheckIn(item.id, guestName, (item.order_items || []).reduce((n: number, i: any) => n + (i?.quantity || 1), 0) || 1)}
+                        disabled={isUpdating}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Check in ${guestName}, pass ${passCodeOf(item.id)}`}
+                        style={{ marginTop: 14, paddingVertical: 13, borderRadius: 12, borderWidth: 2, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: isUpdating ? 0.7 : 1 }}
+                    >
+                        {isUpdating ? <ActivityIndicator size="small" color={palette.accent} /> : <UserCheck size={18} color={palette.accent} strokeWidth={2.5} />}
+                        <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.accent }}>Check in · {passCodeOf(item.id)}</Text>
+                    </TouchableOpacity>
                 )}
                 {CONFIRMED_STATUSES.includes(item.status) && (
                     !started ? (arrivedAt ? null :

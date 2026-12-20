@@ -11,6 +11,9 @@ export type CheckinResult = { status: CheckinStatus; guest?: string; seats?: num
 
 export const checkinUrl = (orderId: string) => `yendidii://checkin/${orderId}`;
 
+// The short code printed on the guest pass (and in the confirmation email): "YD-" and the first 6 characters of the booking id.
+export const passCodeOf = (orderId: string) => `YD-${String(orderId).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+
 // The QR code as a grid of dark (true) and light squares. Level M survives a scratched screen or glare.
 export function qrMatrix(text: string): boolean[][] {
     const qr = qrcode(0, 'M');

@@ -21,7 +21,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { REVIEW_DRAFT_PREFIX } from '@/lib/usePendingReviews';
 import { formatMoney } from '@/lib/money';
 import PassQr from '@/components/PassQr';
-import { checkinUrl } from '@/lib/checkin';
+import { checkinUrl, passCodeOf } from '@/lib/checkin';
 import { earliestEventAt, bookingTiming, displayStatusFor, tableReadyNow, hasStarted, autoCompletesAt, replyBy, replyByLabel, refundLine, formatEventHero, formatEventTime, formatEventSentence, countdownLabel } from '@/lib/booking';
 
 // Placed -> Confirmed (the host's one tap) -> Doors open (by the clock, on the day) -> Completed (by itself after the dinner).
@@ -644,7 +644,7 @@ export default function OrderDetailScreen() {
     const firstItemTitle = firstItem?.listings?.title || 'Meal';
 
     // Guest pass: a short code from the booking id, bars drawn from it, and the add-to-calendar / directions links.
-    const passCode = `YD-${String(order.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+    const passCode = passCodeOf(String(order.id));
     const calendarUrl = (() => {
         if (!eventAt) return '';
         const stamp = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, '');

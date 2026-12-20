@@ -1,6 +1,6 @@
 // Run: deno test --allow-read --allow-env tests/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { checkinUrl, qrMatrix, checkinCopy } from '../lib/checkin.ts';
+import { checkinUrl, qrMatrix, checkinCopy, passCodeOf } from '../lib/checkin.ts';
 
 const ORDER = '5a21d67a-414c-48b4-9d80-a17a01501896';
 
@@ -50,4 +50,8 @@ Deno.test('checkinCopy: own pass', () => {
     const c = checkinCopy({ status: 'own_pass' });
     assertEquals(c.title, 'This is your own pass');
     assert(c.body.includes('host'));
+});
+
+Deno.test('passCodeOf matches the code printed on the guest pass', () => {
+    assertEquals(passCodeOf('5a21d67a-414c-48b4-9d80-a17a01501896'), 'YD-5A21D6');
 });
