@@ -6,13 +6,23 @@ import type { CheckinResult } from '@/lib/checkin';
 
 export type CheckinMethod = 'qr_photo' | 'qr_live' | 'deep_link' | 'manual_code';
 
-export async function checkInBooking(orderId: string, method: CheckinMethod): Promise<CheckinResult> {
+// allowEarly: the host saw "Too early to check in" and chose to check the guest in anyway.
+export async function checkInBooking(orderId: string, method: CheckinMethod, allowEarly = false): Promise<CheckinResult> {
+    // Newest database first. If it doesn't take an argument yet (a migration not run), PostgREST answers PGRST202 and the
+    // call is repeated without it, so check-in keeps working either way.
+    const attempts: Record<string, unknown>[] = [
+        { p_order_id: orderId, p_method: method, p_allow_early: allowEarly },
+        { p_order_id: orderId, p_method: method },
+        { p_order_id: orderId },
+    ];
     try {
-        let { data, error } = await supabase.rpc('check_in_guest', { p_order_id: orderId, p_method: method });
-        // The database doesn't take p_method yet (migration 20261220190000 not run): check in without recording how.
-        if (error?.code === 'PGRST202') ({ data, error } = await supabase.rpc('check_in_guest', { p_order_id: orderId }));
-        // No signal or a server problem is not the same as a bad pass: say so, so a valid guest isn't turned away.
-        return error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
+        for (const args of attempts) {
+            const { data, error } = await supabase.rpc('check_in_guest', args);
+            if (error?.code === 'PGRST202') continue;
+            // No signal or a server problem is not the same as a bad pass: say so, so a valid guest isn't turned away.
+            return error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
+        }
+        return { status: 'connection_error' };
     } catch {
         return { status: 'connection_error' };
     }

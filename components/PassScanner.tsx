@@ -28,11 +28,11 @@ export default function PassScanner({ onClose }: { onClose: () => void }) {
     // The camera reports the same code many times a second; this stops a second check starting before React re-renders.
     const locked = useRef(false);
 
-    const check = useCallback(async (orderId: string) => {
+    const check = useCallback(async (orderId: string, allowEarly = false) => {
         locked.current = true;
         setBusy(true);
         setShown(null);
-        const result = await checkInBooking(orderId, 'qr_live');
+        const result = await checkInBooking(orderId, 'qr_live', allowEarly);
         setBusy(false);
         setShown({ orderId, result, copy: checkinCopy(result) });
         if (result.status === 'checked_in') tapSuccess(); else tapWarning();
@@ -84,6 +84,7 @@ export default function PassScanner({ onClose }: { onClose: () => void }) {
     const paused = busy || !!shown;
     const tone = shown ? TONE[shown.copy.tone] : null;
     const retry = shown?.orderId && shown.result?.status === 'connection_error' ? shown.orderId : null;
+    const early = shown?.orderId && shown.result?.status === 'too_early' ? shown.orderId : null;
 
     return (
         <View style={[styles.fill, { backgroundColor: palette.ink }]}>
@@ -123,6 +124,11 @@ export default function PassScanner({ onClose }: { onClose: () => void }) {
                                 <TouchableOpacity onPress={scanNext} activeOpacity={0.85} accessibilityRole="button" style={[styles.primary, { marginTop: 18 }]}>
                                     <Text style={styles.primaryText}>Scan next guest</Text>
                                 </TouchableOpacity>
+                                {early && (
+                                    <TouchableOpacity onPress={() => check(early, true)} activeOpacity={0.85} accessibilityRole="button" style={styles.secondary}>
+                                        <Text style={[styles.primaryText, { color: palette.accent }]}>Check in anyway</Text>
+                                    </TouchableOpacity>
+                                )}
                                 {retry && (
                                     <TouchableOpacity onPress={() => check(retry)} activeOpacity={0.85} accessibilityRole="button" style={styles.secondary}>
                                         <Text style={[styles.primaryText, { color: palette.accent }]}>Try again</Text>

@@ -25,7 +25,7 @@ export default function CheckIn() {
     // Only the newest scan's answer is shown, if two arrive out of order.
     const latest = useRef(0);
 
-    const run = useCallback(async () => {
+    const run = useCallback(async (allowEarly = false) => {
         const ticket = ++latest.current;
         setResult(null);
         let r: CheckinResult;
@@ -34,7 +34,7 @@ export default function CheckIn() {
             if (!session) {
                 r = { status: 'not_signed_in' };
             } else {
-                r = await checkInBooking(String(id), 'deep_link');
+                r = await checkInBooking(String(id), 'deep_link', allowEarly);
                 // A guest who scanned their own pass: they can read their own booking, another host can't.
                 if (r.status === 'not_your_event') {
                     const { data: mine } = await supabase.from('orders').select('user_id').eq('id', String(id)).maybeSingle();
@@ -92,8 +92,13 @@ export default function CheckIn() {
                 <TouchableOpacity onPress={done} activeOpacity={0.85} accessibilityRole="button" style={{ backgroundColor: palette.accent, borderRadius: 9999, paddingVertical: 16, alignItems: 'center' }}>
                     <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.surface }}>{result.status === 'not_signed_in' ? 'Sign in' : result.status === 'own_pass' ? 'Back to my pass' : 'Done'}</Text>
                 </TouchableOpacity>
+                {result.status === 'too_early' && (
+                    <TouchableOpacity onPress={() => run(true)} activeOpacity={0.85} accessibilityRole="button" style={{ borderRadius: 9999, paddingVertical: 14, alignItems: 'center', borderWidth: 2, borderColor: palette.accent }}>
+                        <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.accent }}>Check in anyway</Text>
+                    </TouchableOpacity>
+                )}
                 {(result.status === 'connection_error' || result.status === 'not_confirmed' || result.status === 'not_found') && (
-                    <TouchableOpacity onPress={run} activeOpacity={0.85} accessibilityRole="button" style={{ borderRadius: 9999, paddingVertical: 14, alignItems: 'center', borderWidth: 2, borderColor: palette.accent }}>
+                    <TouchableOpacity onPress={() => run()} activeOpacity={0.85} accessibilityRole="button" style={{ borderRadius: 9999, paddingVertical: 14, alignItems: 'center', borderWidth: 2, borderColor: palette.accent }}>
                         <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.accent }}>Try again</Text>
                     </TouchableOpacity>
                 )}

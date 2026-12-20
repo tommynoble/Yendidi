@@ -1,6 +1,6 @@
 // Run: deno test --allow-read --allow-env tests/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { checkinUrl, qrMatrix, checkinCopy, passCodeOf, orderIdFromScan, passCodeMatches } from '../lib/checkin.ts';
+import { checkinUrl, qrMatrix, checkinCopy, passCodeOf, orderIdFromScan, passCodeMatches, CHECKIN_OPENS_HOURS } from '../lib/checkin.ts';
 
 const ORDER = '5a21d67a-414c-48b4-9d80-a17a01501896';
 
@@ -82,3 +82,15 @@ Deno.test('passCodeMatches rejects a wrong or partial code', () => {
     assert(!passCodeMatches('', ORDER));
     assert(!passCodeMatches('YD-', ORDER));
 });
+
+Deno.test('checkinCopy: too early says when the event is and when check-in opens', () => {
+    const at = new Date(2026, 11, 27, 19, 0); // Sun, Dec 27, 7:00 PM local
+    const c = checkinCopy({ status: 'too_early', guest: 'Ama O.', seats: 2, event_at: at.toISOString() });
+    assertEquals(c.tone, 'warn');
+    assertEquals(c.title, 'Too early to check in');
+    assert(c.body.includes('Ama O.'), c.body);
+    assert(c.body.includes('Sun, Dec 27') && c.body.includes('7:00 PM'), c.body);
+    assert(c.body.includes('4:00 PM'), c.body); // opens 3 hours before
+});
+
+Deno.test('CHECKIN_OPENS_HOURS matches when doors open', () => assertEquals(CHECKIN_OPENS_HOURS, 3));

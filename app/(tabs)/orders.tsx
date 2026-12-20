@@ -302,12 +302,20 @@ export default function OrdersScreen() {
     // own pass checks them in. If the QR can't be read (glare, a cracked screen), "Can't scan?" lets the host type the
     // 6-character code from the pass instead. Never a one-tap check-in: the guest's pass has to be there either way. The
     // server checks the rest (this host's event, accepted, used once) and records which way it was done.
-    const checkInGuest = async (orderId: string, method: CheckinMethod) => {
+    const checkInGuest = async (orderId: string, method: CheckinMethod, allowEarly = false) => {
         setUpdatingId(orderId);
-        const result = await checkInBooking(orderId, method);
+        const result = await checkInBooking(orderId, method, allowEarly);
         setUpdatingId(null);
         const copy = checkinCopy(result);
         if (result.status === 'checked_in') tapSuccess(); else tapWarning();
+        if (result.status === 'too_early') {
+            // Before doors open: ask, don't refuse. The host may know the guest is early on purpose.
+            Alert.alert(copy.title, `${copy.body}\n\nCheck in anyway?`, [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Check in anyway', onPress: () => { checkInGuest(orderId, method, true); } },
+            ]);
+            return;
+        }
         Alert.alert(copy.title, copy.body);
         fetchOrders();
     };
