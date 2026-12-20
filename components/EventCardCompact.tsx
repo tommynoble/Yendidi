@@ -53,7 +53,8 @@ export default function EventCardCompact({ item, saved, onToggleSaved, animating
           activeOpacity={0.85}
           onPress={() => onPress()}
         >
-          <View style={{ height: 155, backgroundColor: '#F2DFD7', position: 'relative' }}>
+          {/* 190 tall: the 35pt the description used to take went to the photo, so the card stays the same height */}
+          <View style={{ height: 190, backgroundColor: '#F2DFD7', position: 'relative' }}>
             <ShimmerImage source={getDishImage(item.title || item.name, item.image)} style={{ width: '100%', height: '100%' }} />
             <HeartButton saved={saved} onPress={() => onToggleSaved()} size={36} iconSize={18} style={{ position: 'absolute', top: 10, right: 10 }} />
             <AnimatedHeartOverlay visible={animatingLike} />
