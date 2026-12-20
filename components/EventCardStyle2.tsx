@@ -78,7 +78,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
                       {!!item.order_deadline && (
-                        <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
+                        <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                           <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
                           <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold, color: palette.ink, flexShrink: 1 }}>
                             {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
