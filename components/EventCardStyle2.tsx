@@ -98,9 +98,10 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     </View>
                   )}
 
-                  {/* What it is: the description, two lines at most */}
+                  {/* What it is: the description, two lines at most. It stops where the title stops (the price column is
+                      70 wide plus the 12 gap), so it never runs over to the price side. */}
                   {!!teaser(item.description) && (
-                    <Text style={{ ...type.body, color: palette.bodyText, marginTop: 10 }} numberOfLines={2} ellipsizeMode="tail">{teaser(item.description)}</Text>
+                    <Text style={{ ...type.body, color: palette.bodyText, marginTop: 10, marginRight: 82 }} numberOfLines={2} ellipsizeMode="tail">{teaser(item.description)}</Text>
                   )}
 
                   {/* Booking button, full width under the date */}
