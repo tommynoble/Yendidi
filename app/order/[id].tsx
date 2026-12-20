@@ -870,6 +870,7 @@ export default function OrderDetailScreen() {
                     )}
 
                     {isCancelled && (
+                        <>
                         <View style={{ backgroundColor: '#FDEDED', borderRadius: 16, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(179, 38, 30, 0.2)' }}>
                             <Text style={{ fontSize: 24 }}>❌</Text>
                             <View style={{ flex: 1 }}>
@@ -890,11 +891,27 @@ export default function OrderDetailScreen() {
                                 )}
                             </View>
                         </View>
+                        {/* There's nowhere to go now, so the address card is hidden; the guest can still ask the host about it */}
+                        {cook && (
+                            <TouchableOpacity
+                                onPress={handleMessageHost}
+                                disabled={openingChat}
+                                activeOpacity={0.85}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Message ${cookKitchenName || cook.full_name || 'host'}`}
+                                style={{ marginTop: 12, height: 46, borderRadius: 23, borderWidth: 1.5, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: openingChat ? 0.6 : 1 }}
+                            >
+                                {openingChat ? <ActivityIndicator size="small" color={palette.accent} /> : <MessageCircle size={17} color={palette.accent} />}
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 14.5, color: palette.accent }}>Message host</Text>
+                            </TouchableOpacity>
+                        )}
+                        </>
                     )}
                 </Card>
 
-                {/* Where to go (the host's details now live in the hero card above) */}
-                {cook && (
+                {/* Where to go (the host's details now live in the hero card above). Not for a cancelled booking: there is no
+                    event to go to, and the exact address is only for guests with a booking. */}
+                {cook && !isCancelled && (
                     <Card compact>
                         {/* Where to go: the address, how to arrive, and one tap to directions */}
                         {(cookLocation || cookLandmark) && (

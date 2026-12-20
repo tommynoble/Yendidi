@@ -27,6 +27,8 @@ function targetFor(data: Record<string, unknown> | undefined): Target | null {
     if (typeof data.openListing === 'string') return { route: `/listing/${data.openListing}` };
     // A booking changed (send-push sends { orderId } for confirmed, cancelled, expired and new bookings)
     if (typeof data.orderId === 'string') return { bookingId: data.orderId };
+    // Host application approved or needs changes: Profile, where Kitchen mode and the application live
+    if (data.screen === 'profile') return { route: '/(tabs)/profile' };
     return null;
 }
 
