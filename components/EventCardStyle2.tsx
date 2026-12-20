@@ -108,8 +108,8 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     </View>
                     <View style={{ alignItems: 'flex-end', minWidth: 70 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
-                        <Text style={{ ...type.card, fontSize: 17, fontFamily: fonts.bold, color: palette.ink }}>{cardCurrencyLabel(item.currency)}</Text>
-                        <Text style={{ ...type.hero, fontSize: 34, lineHeight: 40, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
+                        <Text style={{ ...type.card, fontSize: 19, fontFamily: fonts.bold, color: palette.ink }}>{cardCurrencyLabel(item.currency)}</Text>
+                        <Text style={{ ...type.hero, fontSize: 38, lineHeight: 44, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
                       </View>
                       <Text style={{ ...type.meta, color: palette.bodyText }}>/seat</Text>
                     </View>
