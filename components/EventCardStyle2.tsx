@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Pressable, Dimensions, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Calendar as CalendarIcon, MapPin, Plus, Users } from 'lucide-react-native';
+import { Calendar as CalendarIcon, MapPin, Plus } from 'lucide-react-native';
 import { format } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
 import { formatPotCountdownShort, isPotCountdownActive } from '@/lib/countdown';
@@ -149,11 +149,6 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                           {guests.length === 0 && taken === 0 ? (
                             <View style={{ width: 32, height: 32, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#A89289', alignItems: 'center', justifyContent: 'center' }}>
                               <Plus size={16} color="#8A7269" />
-                            </View>
-                          ) : guests.length === 0 ? (
-                            // Someone booked but we have no face to show: a people icon instead of a "+1" bubble
-                            <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
-                              <Users size={16} color={palette.muted} strokeWidth={2} />
                             </View>
                           ) : (
                             <SeatStack id={item.id} guests={guests} booked={taken} size={32} maxFaces={3} overlapPx={14} />
