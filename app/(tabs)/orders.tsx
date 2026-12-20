@@ -11,7 +11,7 @@ import { checkInBooking, canScanPasses, type CheckinMethod } from '@/lib/checkin
 import { scanQrWithPhoto, type PhotoScan } from '@/lib/qrFromPhoto';
 import { tapSuccess, tapWarning } from '@/lib/haptics';
 import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen, UserCheck, ScanLine } from 'lucide-react-native';
-import { useAppStore } from '@/lib/store';
+import { useAppStore, itemCurrency, type CartItem } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
 import ProcessLoader from '@/components/ProcessLoader';
 import { palette, type, fonts } from '@/constants/theme';
@@ -80,10 +80,9 @@ const NO_ORDERS: Order[] = [];
 
 export default function OrdersScreen() {
     const router = useRouter();
-    const { isCookMode, cartItems } = useAppStore();
+    const { isCookMode, cartItems, removeFromCart } = useAppStore();
     // Seats a guest reserved but hasn't paid for yet (they closed checkout, or left the listing page).
     const waitingSeats = cartItems.reduce((n, i) => n + (i.quantity || 1), 0);
-    const waitingTotal = cartItems.reduce((sum, i) => sum + i.price * (i.quantity || 1), 0);
     const insets = useSafeAreaInsets();
     const queryClient = useQueryClient();
     const [activeTab, setActiveTab] = useState<string>(isCookMode ? 'pending' : 'passes');
@@ -672,6 +671,69 @@ export default function OrdersScreen() {
         const shown = displayStatusFor(item.status, eventAt);
         const confirmedForLater = shown === 'Accepted';
 
+        // History: a compact, flat row with a coloured status pill, so past bookings read at a glance and look clearly
+        // different from the raised Upcoming cards. Tapping still opens Seat details.
+        if (activeTab === 'history') {
+            const cancelled = item.status === 'Cancelled';
+            const missed = item.status === 'Completed' && !!item.no_show;
+            const pill = cancelled
+                ? { label: 'Cancelled', color: '#B3261E', bg: 'rgba(179, 38, 30, 0.1)' }
+                : missed
+                    ? { label: 'Missed', color: palette.inkSoft, bg: palette.inkWash }
+                    : { label: 'Completed', color: '#007A33', bg: 'rgba(0, 122, 51, 0.1)' };
+            const reason = cancelled ? cancelReasonLabel(item.cancellation_reason) : null;
+            const rated = !!listing?.id && myRatings[String(listing.id)] !== undefined;
+            const refund = cancelled ? refundLine(item.refund_status, item.refund_amount ?? item.total, orderCurrency(item)) : null;
+            const hostName = cook?.kitchen_name || cook?.full_name || 'Your host';
+            return (
+                <TouchableOpacity
+                    onPress={() => router.push(`/order/${item.id}`)}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${listing?.title || 'Booking'}, ${reason && reason !== 'Cancelled' ? reason : pill.label}. View booking details`}
+                    style={{ marginHorizontal: 24, marginBottom: 10, padding: 12, borderRadius: 18, backgroundColor: palette.surface, borderWidth: 1, borderColor: 'rgba(194, 83, 39, 0.18)', flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                >
+                    <View style={{ width: 60, height: 60, borderRadius: 14, overflow: 'hidden', backgroundColor: palette.skeleton, opacity: cancelled ? 0.5 : 1 }}>
+                        <Image source={getDishImage(listing?.title ?? '', listing?.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                            <Text style={{ ...type.cardTitleSmall, color: palette.ink, flex: 1 }}>{listing?.title || 'Booking'}</Text>
+                            <Text style={{ ...type.cardTitleSmall, color: cancelled ? palette.muted : palette.ink, textDecorationLine: cancelled ? 'line-through' : 'none' }}>
+                                {item.payment_method === 'free' ? 'Free' : formatMoney(item.total, orderCurrency(item), 2)}
+                            </Text>
+                        </View>
+                        <Text style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>
+                            {hostName}{eventAt ? ` · ${format(eventAt, 'EEE d MMM')}` : ''}
+                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                            <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 9999, backgroundColor: pill.bg, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: pill.color }} />
+                                <Text style={{ ...type.micro, fontFamily: fonts.bold, color: pill.color }}>{pill.label}</Text>
+                            </View>
+                            {!!reason && reason !== 'Cancelled' && (
+                                <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.inkSoft }}>{reason}</Text>
+                            )}
+                            {item.status === 'Completed' && !missed && (rated ? (
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+                                    {[1, 2, 3, 4, 5].map((n) => (
+                                        <Star key={n} size={11} color={palette.accent} fill={n <= myRatings[String(listing!.id)] ? palette.accent : 'transparent'} />
+                                    ))}
+                                </View>
+                            ) : (
+                                <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 9999, backgroundColor: 'rgba(194, 83, 39, 0.12)', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                    <Star size={11} color={palette.accent} fill={palette.accent} />
+                                    <Text style={{ ...type.micro, fontFamily: fonts.bold, color: palette.accent }}>Rate it</Text>
+                                </View>
+                            ))}
+                        </View>
+                        {!!refund && <Text style={{ ...type.meta, color: palette.inkSoft, marginTop: 4 }}>{refund}</Text>}
+                    </View>
+                    <ChevronRight size={18} color={palette.muted} />
+                </TouchableOpacity>
+            );
+        }
+
         return (
             <TouchableOpacity
                 className="bg-surface mx-6 mb-4 rounded-3xl p-4 active:scale-[0.98]"
@@ -881,25 +943,46 @@ export default function OrdersScreen() {
                                 onDismiss={() => dismissReview(pendingReviews[0].orderId)}
                             />
                         )}
-                        {activeTab === 'topay' && waitingSeats > 0 && (
-                        <TouchableOpacity
-                            onPress={() => router.push('/cart')}
-                            activeOpacity={0.85}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Complete payment for ${waitingSeats} seat${waitingSeats === 1 ? '' : 's'}`}
-                            style={{ marginHorizontal: 20, marginBottom: 16, padding: 16, borderRadius: 16, backgroundColor: 'rgba(194, 83, 39, 0.08)', borderWidth: 1.5, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', gap: 12 }}
-                        >
-                            <View style={{ flex: 1 }}>
-                                <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>Complete your payment</Text>
-                                <Text style={{ ...type.body, color: palette.inkSoft, marginTop: 2 }} numberOfLines={1}>
-                                    {waitingSeats} seat{waitingSeats === 1 ? '' : 's'} waiting · GHS {waitingTotal.toFixed(2)}
-                                </Text>
+                        {/* Seats reserved but not paid: one card each, so a seat the guest no longer wants can be removed here */}
+                        {activeTab === 'topay' && cartItems.map((c: CartItem) => (
+                            <View key={c.id} style={{ marginHorizontal: 20, marginBottom: 12, padding: 14, borderRadius: 18, backgroundColor: palette.surface, borderWidth: 1.5, borderColor: 'rgba(194, 83, 39, 0.35)' }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                    <View style={{ width: 60, height: 60, borderRadius: 14, overflow: 'hidden', backgroundColor: palette.skeleton }}>
+                                        <Image source={getDishImage(c.name, c.image)} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={{ ...type.cardTitleSmall, color: palette.ink }}>{c.name}</Text>
+                                        <Text style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>
+                                            {c.cookName ? `${c.cookName} · ` : ''}{c.quantity} {c.quantity === 1 ? 'seat' : 'seats'} · {formatMoney(c.price * (c.quantity || 1), itemCurrency(c), 2)}
+                                        </Text>
+                                        <Text style={{ ...type.micro, color: palette.accent, marginTop: 4 }}>Not booked yet: pay to keep your seat</Text>
+                                    </View>
+                                </View>
+                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                                    <TouchableOpacity
+                                        onPress={() => Alert.alert('Remove this seat?', `${c.name} isn't booked yet, so you won't be charged.`, [
+                                            { text: 'Keep it', style: 'cancel' },
+                                            { text: 'Remove', style: 'destructive', onPress: () => removeFromCart(c.id) },
+                                        ])}
+                                        activeOpacity={0.8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Remove ${c.name}`}
+                                        style={{ flex: 1, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(61, 37, 30, 0.3)', alignItems: 'center' }}
+                                    >
+                                        <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.inkSoft }}>Remove</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        onPress={() => router.push('/cart')}
+                                        activeOpacity={0.85}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Pay for ${c.name}`}
+                                        style={{ flex: 1.5, paddingVertical: 12, borderRadius: 12, backgroundColor: palette.accent, alignItems: 'center' }}
+                                    >
+                                        <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.surface }}>Pay now</Text>
+                                    </TouchableOpacity>
+                                </View>
                             </View>
-                            <View style={{ backgroundColor: palette.accent, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12 }}>
-                                <Text style={{ ...type.body, fontFamily: fonts.bold, color: 'white' }}>Pay now</Text>
-                            </View>
-                        </TouchableOpacity>
-                        )}
+                        ))}
                         </>
                     )}
                     initialNumToRender={10}
