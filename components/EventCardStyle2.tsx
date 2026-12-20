@@ -20,9 +20,6 @@ const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
 const cardWidth = IS_TABLET ? width / 2 : width;
 
-// The card's teaser: the host's description on two lines at most, ending in "…" if longer (the event page shows it all).
-const teaser = (text?: string | null) => String(text ?? '').replace(/\s+/g, ' ').trim();
-
 type Props = {
     /** a listing row from Supabase, with its `profiles` join */
     item: any;
@@ -34,8 +31,7 @@ type Props = {
     marginBottom?: number;
 };
 
-// STYLE 2 — the readability layout: big landscape photo, title left with the price right, the date, a two-line description and
-// location beside a "Book a Seat" button, then the guest chips, seats-left pill and a "View Details" link.
+// STYLE 2 — the readability layout: big landscape photo, title and date left with the price right, then a "Book a Seat" button, then the guest chips, seats-left pill and a "View Details" link.
 export default function EventCardStyle2({ item, saved, onToggleSaved, animatingLike = false, onPress, marginBottom = 36 }: Props) {
     const guests = useListingGuests(item.id);
     return (
@@ -78,7 +74,18 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                   )}
                   {/* Title left, price right */}
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: item.location_text?.trim() ? 12 : 10 }}>
-                    <Text style={{ flex: 1, fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
+                    {/* Title with the date right under it, on the left; the price sits beside them */}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
+                      {!!item.order_deadline && (
+                        <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
+                          <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
+                          <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: palette.ink, flexShrink: 1 }}>
+                            {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
                     <View style={{ alignItems: 'flex-end', minWidth: 70 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
                         <Text style={{ ...type.card, fontSize: 15, fontFamily: fonts.bold, color: palette.ink }}>{cardCurrencyLabel(item.currency)}</Text>
@@ -87,22 +94,6 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                       <Text style={{ ...type.meta, color: palette.bodyText }}>per seat</Text>
                     </View>
                   </View>
-
-                  {/* When: right under the title */}
-                  {!!item.order_deadline && (
-                    <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
-                      <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
-                      <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: palette.ink, flexShrink: 1 }}>
-                        {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
-                      </Text>
-                    </View>
-                  )}
-
-                  {/* What it is: the description, two lines at most. It stops where the title stops (the price column is
-                      70 wide plus the 12 gap), so it never runs over to the price side. */}
-                  {!!teaser(item.description) && (
-                    <Text style={{ ...type.body, color: palette.bodyText, marginTop: 10, marginRight: 82 }} numberOfLines={2} ellipsizeMode="tail">{teaser(item.description)}</Text>
-                  )}
 
                   {/* Booking button, full width under the date */}
                   {!isBookingClosed(item) ? (
@@ -155,7 +146,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                         </View>
 
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                          <StoolIcon size={16} color={urgent ? palette.accent : palette.muted} strokeWidth={1.8} />
+                          <StoolIcon size={16} color={palette.accent} strokeWidth={1.8} />
                           <Text style={{ ...type.meta, fontFamily: urgent || left === 0 ? fonts.bold : fonts.semibold, color: urgent ? palette.accent : palette.muted }}>
                             {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
                           </Text>
