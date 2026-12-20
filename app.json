@@ -2,7 +2,7 @@
   "expo": {
     "name": "YenDidii",
     "slug": "YenDidii",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "yendidii",
@@ -69,6 +69,14 @@
         {
           "photosPermission": "YenDidii needs access to your photos so you can add a profile picture and photos of your gatherings."
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "YenDidii uses the camera to scan your guests' passes when they arrive at your event.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
       ]
     ],
     "experiments": {
@@ -80,7 +88,7 @@
         "projectId": "bc1cce68-325a-4d0d-bc40-cad945565e5e"
       }
     },
-    "runtimeVersion": "1.0.0",
+    "runtimeVersion": "1.0.3",
     "updates": {
       "url": "https://u.expo.dev/bc1cce68-325a-4d0d-bc40-cad945565e5e",
       "fallbackToCacheTimeout": 0

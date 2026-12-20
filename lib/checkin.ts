@@ -11,6 +11,14 @@ export type CheckinResult = { status: CheckinStatus; guest?: string; seats?: num
 
 export const checkinUrl = (orderId: string) => `yendidii://checkin/${orderId}`;
 
+// The booking id inside a scanned QR code, or null if it isn't a YenDidii pass. Only the exact pass link is accepted,
+// so a random QR code (a menu, a wifi code, a link with our address buried in it) is never sent to the server.
+const PASS_LINK = /^yendidii:\/\/checkin\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
+export const orderIdFromScan = (text: string): string | null => {
+    const m = PASS_LINK.exec(String(text ?? '').trim());
+    return m ? m[1].toLowerCase() : null;
+};
+
 // The short code printed on the guest pass (and in the confirmation email): "YD-" and the first 6 characters of the booking id.
 export const passCodeOf = (orderId: string) => `YD-${String(orderId).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 

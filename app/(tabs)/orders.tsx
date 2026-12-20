@@ -6,9 +6,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { checkinCopy, passCodeOf, type CheckinResult } from '@/lib/checkin';
+import { checkinCopy, passCodeOf } from '@/lib/checkin';
+import { checkInBooking, canScanPasses } from '@/lib/checkinClient';
 import { tapSuccess, tapWarning } from '@/lib/haptics';
-import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen, UserCheck } from 'lucide-react-native';
+import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen, UserCheck, ScanLine } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
 import ProcessLoader from '@/components/ProcessLoader';
@@ -300,15 +301,8 @@ export default function OrdersScreen() {
     // it (this host's event, accepted, not already used) and stamps it once. Same check as scanning the pass QR.
     const checkInGuest = async (orderId: string) => {
         setUpdatingId(orderId);
-        let result: CheckinResult;
-        try {
-            const { data, error } = await supabase.rpc('check_in_guest', { p_order_id: orderId });
-            result = error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
-        } catch {
-            result = { status: 'connection_error' };
-        } finally {
-            setUpdatingId(null);
-        }
+        const result = await checkInBooking(orderId);
+        setUpdatingId(null);
         const copy = checkinCopy(result);
         if (result.status === 'checked_in') tapSuccess(); else tapWarning();
         Alert.alert(copy.title, copy.body);
@@ -792,7 +786,21 @@ export default function OrdersScreen() {
                     renderItem={isCookMode ? renderCookOrderItem : renderEaterOrderItem}
                     keyExtractor={(item) => item.id.toString()}
                     contentContainerStyle={{ paddingVertical: 20 }}
-                    ListHeaderComponent={isCookMode ? null : (
+                    ListHeaderComponent={isCookMode ? (
+                        // The door scanner: confirmed guests' passes are checked in with the camera, inside the app.
+                        // Hidden on app builds that don't have the camera yet; the Check in button on each booking still works.
+                        canScanPasses && activeTab === 'confirmed' && filteredOrders.length > 0 ? (
+                            <TouchableOpacity
+                                onPress={() => router.push('/scan')}
+                                activeOpacity={0.85}
+                                accessibilityRole="button"
+                                style={{ marginHorizontal: 20, marginBottom: 16, backgroundColor: palette.accent, borderRadius: 9999, paddingVertical: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}
+                            >
+                                <ScanLine size={20} color="#FFFFFF" strokeWidth={2.5} />
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: '#FFFFFF' }}>Scan guest passes</Text>
+                            </TouchableOpacity>
+                        ) : null
+                    ) : (
                         <>
                         {/* Finished tables live under History, so the "How was it?" reminder sits there too */}
                         {activeTab === 'history' && pendingReviews.length > 0 && (

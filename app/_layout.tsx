@@ -189,6 +189,7 @@ export default function RootLayout() {
             <Stack.Screen name="meal/[id]" />
             <Stack.Screen name="listing/[id]" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="pass/[id]" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
+            <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', gestureEnabled: false, contentStyle: { backgroundColor: palette.ink, paddingHorizontal: 0 } }} />
             <Stack.Screen name="checkin/[id]" options={{ gestureEnabled: false, contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="account" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="business-overview" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
