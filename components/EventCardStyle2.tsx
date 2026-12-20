@@ -14,17 +14,14 @@ import { useListingGuests } from '@/lib/useListingGuests';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
 import { isBookingClosed } from '@/lib/eventTiming';
+import StoolIcon from '@/components/StoolIcon';
 
 const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
 const cardWidth = IS_TABLET ? width / 2 : width;
 
-// The card's one-line teaser: the first sentence of the host's description, shown whole (never cut off with "…").
-function firstSentence(text?: string | null): string {
-    const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
-    const m = clean.match(/^.*?[.!?](?=\s|$)/);
-    return (m ? m[0] : clean).trim();
-}
+// The card's teaser: the host's description on two lines at most, ending in "…" if longer (the event page shows it all).
+const teaser = (text?: string | null) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
 type Props = {
     /** a listing row from Supabase, with its `profiles` join */
@@ -37,7 +34,7 @@ type Props = {
     marginBottom?: number;
 };
 
-// STYLE 2 — the readability layout: big landscape photo, title left with the price right, a one-sentence description, date and
+// STYLE 2 — the readability layout: big landscape photo, title left with the price right, the date, a two-line description and
 // location beside a "Book a Seat" button, then the guest chips, seats-left pill and a "View Details" link.
 export default function EventCardStyle2({ item, saved, onToggleSaved, animatingLike = false, onPress, marginBottom = 36 }: Props) {
     const guests = useListingGuests(item.id);
@@ -91,19 +88,19 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     </View>
                   </View>
 
-                  {/* What it is: the first sentence of the description */}
-                  {!!firstSentence(item.description) && (
-                    <Text style={{ ...type.body, color: palette.bodyText, marginTop: 6 }}>{firstSentence(item.description)}</Text>
-                  )}
-
-                  {/* When */}
+                  {/* When: right under the title */}
                   {!!item.order_deadline && (
-                    <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
+                    <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                       <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
                       <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: palette.ink, flexShrink: 1 }}>
                         {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
                       </Text>
                     </View>
+                  )}
+
+                  {/* What it is: the description, two lines at most */}
+                  {!!teaser(item.description) && (
+                    <Text style={{ ...type.body, color: palette.bodyText, marginTop: 10 }} numberOfLines={2} ellipsizeMode="tail">{teaser(item.description)}</Text>
                   )}
 
                   {/* Booking button, full width under the date */}
@@ -156,9 +153,12 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                           </Text>
                         </View>
 
-                        <Text style={{ ...type.meta, fontFamily: urgent || left === 0 ? fonts.bold : fonts.semibold, color: urgent ? palette.accent : palette.muted, textAlign: 'right' }}>
-                          {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
-                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          <StoolIcon size={16} color={urgent ? palette.accent : palette.muted} strokeWidth={1.8} />
+                          <Text style={{ ...type.meta, fontFamily: urgent || left === 0 ? fonts.bold : fonts.semibold, color: urgent ? palette.accent : palette.muted }}>
+                            {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
+                          </Text>
+                        </View>
                       </View>
                     );
                   })()}
