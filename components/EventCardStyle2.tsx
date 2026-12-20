@@ -19,15 +19,11 @@ const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
 const cardWidth = IS_TABLET ? width / 2 : width;
 
-// One dot per seat: filled when taken, outlined when open.
-function SeatDots({ total, taken }: { total: number; taken: number }) {
-    return (
-        <View style={{ flexDirection: 'row', gap: 4 }}>
-            {Array.from({ length: total }).map((_, i) => (
-                <View key={i} style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: i < taken ? '#8A7269' : 'transparent', borderWidth: 1.5, borderColor: i < taken ? '#8A7269' : '#B9A59C' }} />
-            ))}
-        </View>
-    );
+// The card's one-line teaser: the first sentence of the host's description, shown whole (never cut off with "…").
+function firstSentence(text?: string | null): string {
+    const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+    const m = clean.match(/^.*?[.!?](?=\s|$)/);
+    return (m ? m[0] : clean).trim();
 }
 
 type Props = {
@@ -41,7 +37,7 @@ type Props = {
     marginBottom?: number;
 };
 
-// STYLE 2 — the readability layout: big landscape photo, title left with the price right, description, date and
+// STYLE 2 — the readability layout: big landscape photo, title left with the price right, a one-sentence description, date and
 // location beside a "Book a Seat" button, then the guest chips, seats-left pill and a "View Details" link.
 export default function EventCardStyle2({ item, saved, onToggleSaved, animatingLike = false, onPress, marginBottom = 36 }: Props) {
     const guests = useListingGuests(item.id);
@@ -94,6 +90,11 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                       <Text style={{ ...type.meta, color: palette.bodyText }}>per seat</Text>
                     </View>
                   </View>
+
+                  {/* What it is: the first sentence of the description */}
+                  {!!firstSentence(item.description) && (
+                    <Text style={{ ...type.body, color: palette.bodyText, marginTop: 6 }}>{firstSentence(item.description)}</Text>
+                  )}
 
                   {/* When */}
                   {!!item.order_deadline && (
@@ -155,12 +156,9 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                           </Text>
                         </View>
 
-                        <View style={{ alignItems: 'flex-end', gap: 5 }}>
-                          <SeatDots total={total} taken={taken} />
-                          <Text style={{ ...type.meta, fontFamily: fonts.regular, color: palette.muted, textAlign: 'right' }}>
-                            {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
-                          </Text>
-                        </View>
+                        <Text style={{ ...type.meta, fontFamily: urgent || left === 0 ? fonts.bold : fonts.semibold, color: urgent ? palette.accent : palette.muted, textAlign: 'right' }}>
+                          {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
+                        </Text>
                       </View>
                     );
                   })()}
