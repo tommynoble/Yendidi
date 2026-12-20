@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle2, Clock, XCircle } from 'lucide-react-native';
@@ -21,18 +21,40 @@ export default function CheckIn() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
     const [result, setResult] = useState<CheckinResult | null>(null);
+    // Only the newest scan's answer is shown, if two arrive out of order.
+    const latest = useRef(0);
 
     const run = useCallback(async () => {
+        const ticket = ++latest.current;
         setResult(null);
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) { setResult({ status: 'not_signed_in' }); return; }
-        const { data, error } = await supabase.rpc('check_in_guest', { p_order_id: String(id) });
-        const r: CheckinResult = !error && data?.status ? data : { status: 'not_found' };
+        let r: CheckinResult;
+        try {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) {
+                r = { status: 'not_signed_in' };
+            } else {
+                const { data, error } = await supabase.rpc('check_in_guest', { p_order_id: String(id) });
+                // No signal or a server problem is not the same as a bad pass: say so, so a valid guest isn't turned away.
+                r = error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
+            }
+        } catch {
+            r = { status: 'connection_error' };
+        }
+        if (ticket !== latest.current) return;
         setResult(r);
         if (r.status === 'checked_in') tapSuccess(); else tapWarning();
     }, [id]);
 
     useEffect(() => { run(); }, [run]);
+
+    // The same pass scanned again while this screen is still open (say, a friend showing a screenshot of it) opens the same
+    // link, which doesn't remount the screen. Check it again, so the host sees "Already checked in".
+    useEffect(() => {
+        const sub = Linking.addEventListener('url', ({ url }) => {
+            if (url.includes(`checkin/${id}`)) run();
+        });
+        return () => sub.remove();
+    }, [id, run]);
 
     const done = () => {
         if (result?.status === 'not_signed_in') { router.replace('/login'); return; }
@@ -65,7 +87,7 @@ export default function CheckIn() {
                 <TouchableOpacity onPress={done} activeOpacity={0.85} accessibilityRole="button" style={{ backgroundColor: palette.accent, borderRadius: 9999, paddingVertical: 16, alignItems: 'center' }}>
                     <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.surface }}>{result.status === 'not_signed_in' ? 'Sign in' : 'Done'}</Text>
                 </TouchableOpacity>
-                {copy.tone !== 'good' && result.status !== 'not_signed_in' && (
+                {(result.status === 'connection_error' || result.status === 'not_confirmed' || result.status === 'not_found') && (
                     <TouchableOpacity onPress={run} activeOpacity={0.85} accessibilityRole="button" style={{ borderRadius: 9999, paddingVertical: 14, alignItems: 'center', borderWidth: 2, borderColor: palette.accent }}>
                         <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.accent }}>Try again</Text>
                     </TouchableOpacity>

@@ -583,7 +583,7 @@ export default function OrderDetailScreen() {
                     )}
                     {passUsed && !passVoid && (
                         <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, textAlign: 'center', marginTop: 10 }}>
-                            {`Checked in at ${format(new Date(order.checked_in_at), 'h:mm a')}. Enjoy your table!`}
+                            {`Checked in at ${format(checkedInAt as Date, 'h:mm a')}. Enjoy your table!`}
                         </Text>
                     )}
                     {!!eventAt && !passVoid && (
@@ -628,7 +628,8 @@ export default function OrderDetailScreen() {
     // The pass only exists once the host accepts the booking; until then the guest sees that it's on its way.
     const passPending = order.status === 'New';
     // Scanned at the door already: each pass works once.
-    const passUsed = !!order.checked_in_at;
+    const checkedInAt = order.checked_in_at ? new Date(order.checked_in_at) : null;
+    const passUsed = !!checkedInAt && !isNaN(checkedInAt.getTime());
 
     const firstItem = order.order_items?.[0];
     const firstItemTitle = firstItem?.listings?.title || 'Meal';
@@ -1055,7 +1056,7 @@ export default function OrderDetailScreen() {
                                 {passVoid
                                     ? (isCancelled ? 'The booking was cancelled' : 'Used: the table is over')
                                     : passPending
-                                        ? `It appears here once ${hostName} confirms your booking`
+                                        ? `It appears here once ${hostName === 'Your host' ? 'your host' : hostName} confirms your booking`
                                         : `${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}${shownAt ? ` · ${format(shownAt, 'EEE d MMM')} · ${format(shownAt, 'h:mm a')}` : ''}`}
                             </Text>
                         </View>

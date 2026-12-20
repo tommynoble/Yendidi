@@ -21,6 +21,11 @@ export default function IntroOverlay() {
     // The entry route (app/index.tsx) has no segments; once it has redirected, the first real screen's segments appear.
     const appOpen = segments.length > 0;
 
+    // Opened by a host scanning a guest pass at the door (yendidii://checkin/...): skip the video, the result matters now.
+    useEffect(() => {
+        if ((segments as string[])[0] === 'checkin') setIntroDone(true);
+    }, [segments]);
+
     useEffect(() => {
         if (!introDone || !appOpen) return;
         const timer = setTimeout(() => {

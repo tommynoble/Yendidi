@@ -5,7 +5,7 @@ import qrcode from 'qrcode-generator';
 
 export type CheckinStatus =
     | 'checked_in' | 'already_checked_in' | 'not_your_event' | 'not_confirmed'
-    | 'cancelled' | 'event_over' | 'not_found' | 'not_signed_in';
+    | 'cancelled' | 'event_over' | 'not_found' | 'not_signed_in' | 'connection_error';
 
 export type CheckinResult = { status: CheckinStatus; guest?: string; seats?: number; title?: string; checked_in_at?: string };
 
@@ -42,6 +42,8 @@ export function checkinCopy(r: CheckinResult): { tone: 'good' | 'warn' | 'bad'; 
             return { tone: 'bad', title: 'Booking cancelled', body: 'This booking was cancelled, so the pass no longer works.' };
         case 'event_over':
             return { tone: 'bad', title: 'Event is over', body: 'This booking has already finished, so the pass no longer works.' };
+        case 'connection_error':
+            return { tone: 'bad', title: "Couldn't reach YenDidii", body: 'Check your connection (wifi or mobile data), then tap Try again. The pass itself may be fine.' };
         case 'not_signed_in':
             return { tone: 'bad', title: 'Sign in to check guests in', body: 'Sign in with your host account, then scan the pass again.' };
         default:

@@ -379,6 +379,8 @@ export default function OrdersScreen() {
         const listing = first?.listings;
         const eventAt = parseEventAt(listing?.order_deadline);
         const look = bookingLook(item.status, eventAt, item.no_show);
+        const arrivedRaw = item.checked_in_at ? new Date(item.checked_in_at) : null;
+        const arrivedAt = arrivedRaw && !isNaN(arrivedRaw.getTime()) ? arrivedRaw : null;
         const started = hasStarted(eventAt);
         const seats = item.order_items.reduce((n, oi) => n + (oi.quantity || 1), 0);
         const extra = item.order_items.length - 1;
@@ -473,16 +475,17 @@ export default function OrdersScreen() {
 
                 {/* Once confirmed there's nothing to do: the booking finishes by itself. After the start the host can finish it
                     early or mark a guest who didn't come. */}
+                {/* Scanned in at the door (the guest's pass QR): they're here, so the No-show button goes away. */}
+                {CONFIRMED_STATUSES.includes(item.status) && !!arrivedAt && (
+                    <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.08)' }}>
+                        <UserCheck size={16} color={palette.accent} strokeWidth={2.5} />
+                        <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.ink, flex: 1 }}>
+                            Arrived at {format(arrivedAt, 'h:mm a')}
+                        </Text>
+                    </View>
+                )}
                 {CONFIRMED_STATUSES.includes(item.status) && (
-                    item.checked_in_at ? (
-                        // Scanned in at the door: they're here, so there's no no-show to mark.
-                        <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.08)' }}>
-                            <UserCheck size={16} color={palette.accent} strokeWidth={2.5} />
-                            <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.ink, flex: 1 }}>
-                                Arrived at {format(new Date(item.checked_in_at), 'h:mm a')}
-                            </Text>
-                        </View>
-                    ) : !started ? (
+                    !started ? (arrivedAt ? null :
                         <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.08)' }}>
                             <Check size={16} color={palette.accent} strokeWidth={2.5} />
                             <Text style={{ ...type.meta, color: palette.ink, flex: 1 }}>
@@ -500,7 +503,7 @@ export default function OrdersScreen() {
                     ) : (
                         <>
                             <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-                                <TouchableOpacity
+                                {!arrivedAt && <TouchableOpacity
                                     onPress={() => handleNoShow(item.id, guestName.split(' ')[0])}
                                     disabled={isUpdating}
                                     activeOpacity={0.8}
@@ -509,7 +512,7 @@ export default function OrdersScreen() {
                                 >
                                     <UserX size={16} color={palette.inkSoft} />
                                     <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.inkSoft }}>No-show</Text>
-                                </TouchableOpacity>
+                                </TouchableOpacity>}
                                 <TouchableOpacity
                                     onPress={() => handleCompleteNow(item.id, eventAt)}
                                     disabled={isUpdating}

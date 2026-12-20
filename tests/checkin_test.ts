@@ -38,3 +38,10 @@ Deno.test('checkinCopy: every other result is a clear refusal', () => {
         assert(c.title.length > 0 && c.body.length > 0, status);
     }
 });
+
+Deno.test('checkinCopy: no connection is not "pass not found"', () => {
+    const c = checkinCopy({ status: 'connection_error' });
+    assertEquals(c.tone, 'bad');
+    assertEquals(c.title, "Couldn't reach YenDidii");
+    assert(c.body.includes('connection'));
+});
