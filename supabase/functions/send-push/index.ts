@@ -1,7 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
 import { sendEmail, guestReminderEmail, bookingConfirmedEmail, hostReminderEmail, hostNewBookingEmail, newMessageEmail, type GuestEventEmail, type HostGuest } from '../_shared/emails.ts';
-import { messageEmailDue } from '../_shared/throttle.ts';
+import { claimMessageEmail } from '../_shared/throttle.ts';
 
 // Fired by Database Webhooks (orders/UPDATE, cook_applications/UPDATE,
 // meal_sessions/INSERT, messages/INSERT, event_reminders/INSERT, promo_pushes/INSERT) configured in the Supabase dashboard — this is why
@@ -378,12 +378,10 @@ async function emailHostNewBooking(orderId: string, hostId: string) {
 // A new chat message: email the person it was sent to, at most once per chat per hour (see _shared/throttle.ts).
 async function emailNewMessage(conv: { id: string; guest_id: string; cook_id: string }, body: string, recipientId: string, senderName: string) {
     const column = recipientId === conv.cook_id ? 'cook_emailed_at' : 'guest_emailed_at';
-    const { data: row } = await supabase.from('conversations').select(column).eq('id', conv.id).single();
-    if (!messageEmailDue((row as any)?.[column] ?? null, new Date())) return;
     const to = await emailOf(recipientId);
-    if (!to) return;
-    // Stamp first, so two messages arriving together send one email, not two.
-    await supabase.from('conversations').update({ [column]: new Date().toISOString() }).eq('id', conv.id);
+    if (!to) { console.log(`message email: no email address for ${recipientId}, skipped`); return; }
+    // One step that both checks the hour and stamps it, so messages sent together send one email (see _shared/throttle.ts).
+    if (!(await claimMessageEmail(supabase, conv.id, column, new Date()))) { console.log(`message email: ${conv.id} already emailed within the hour, skipped`); return; }
     await sendEmail(to, newMessageEmail({ senderName, body, conversationId: conv.id }));
 }
 
