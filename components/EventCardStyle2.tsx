@@ -91,7 +91,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                         <Text style={{ ...type.card, fontSize: 17, fontFamily: fonts.bold, color: palette.ink }}>{cardCurrencyLabel(item.currency)}</Text>
                         <Text style={{ ...type.hero, fontSize: 34, lineHeight: 40, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
                       </View>
-                      <Text style={{ ...type.meta, color: palette.bodyText }}>per seat</Text>
+                      <Text style={{ ...type.meta, color: palette.bodyText }}>/seat</Text>
                     </View>
                   </View>
 
