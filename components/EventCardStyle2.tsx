@@ -16,6 +16,7 @@ import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
 import { isBookingClosed } from '@/lib/eventTiming';
 import StoolIcon from '@/components/StoolIcon';
+import PulseBadge from '@/components/PulseBadge';
 import { tidyTitle } from '@/lib/tidyTitle';
 
 const width = CONTENT_W;
@@ -78,9 +79,9 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     <HeartButton saved={saved} onPress={() => onToggleSaved()} size={36} iconSize={18} style={{ position: 'absolute', top: 10, right: 10 }} />
                     <AnimatedHeartOverlay visible={animatingLike} />
                 {!!item.order_deadline && isPotCountdownActive(item.order_deadline) && (
-                    <View style={{ position: 'absolute', top: 12, left: 12, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
+                    <PulseBadge style={{ position: 'absolute', top: 12, left: 12, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
                         <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, color: 'white' }}>{formatPotCountdownShort(item.order_deadline)}</Text>
-                    </View>
+                    </PulseBadge>
                 )}
                   </LandscapePhoto>
 
