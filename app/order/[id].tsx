@@ -253,6 +253,15 @@ export default function OrderDetailScreen() {
 
     // An unfinished review is kept on the phone (stars, words, note and step), so it picks up where it was left,
     // even after closing the app or signing in again. It's deleted once the review is posted.
+    // While the guest holds their pass open at the door, look for the host's scan every few seconds, so the QR flips to
+    // CHECKED IN by itself and can't be shown again as if it were unused.
+    const watchForScan = passOpen && !!order && ['Accepted', 'Cooking', 'Ready'].includes(order.status) && !order.checked_in_at;
+    useEffect(() => {
+        if (!watchForScan) return;
+        const timer = setInterval(() => { refetch(); }, 4000);
+        return () => clearInterval(timer);
+    }, [watchForScan, refetch]);
+
     const draftKey = `${REVIEW_DRAFT_PREFIX}${id}`;
     const draftLoaded = useRef(false);
     useEffect(() => {

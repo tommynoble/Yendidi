@@ -36,6 +36,11 @@ export default function CheckIn() {
                 const { data, error } = await supabase.rpc('check_in_guest', { p_order_id: String(id) });
                 // No signal or a server problem is not the same as a bad pass: say so, so a valid guest isn't turned away.
                 r = error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
+                // A guest who scanned their own pass: they can read their own booking, another host can't.
+                if (r.status === 'not_your_event') {
+                    const { data: mine } = await supabase.from('orders').select('user_id').eq('id', String(id)).maybeSingle();
+                    if (mine?.user_id === session.user.id) r = { status: 'own_pass' };
+                }
             }
         } catch {
             r = { status: 'connection_error' };
@@ -58,6 +63,7 @@ export default function CheckIn() {
 
     const done = () => {
         if (result?.status === 'not_signed_in') { router.replace('/login'); return; }
+        if (result?.status === 'own_pass') { router.replace(`/order/${id}`); return; }
         useAppStore.getState().setCookMode(true);
         router.replace('/(tabs)/orders');
     };
@@ -85,7 +91,7 @@ export default function CheckIn() {
             </View>
             <View style={{ paddingHorizontal: 20, paddingBottom: 16, gap: 10 }}>
                 <TouchableOpacity onPress={done} activeOpacity={0.85} accessibilityRole="button" style={{ backgroundColor: palette.accent, borderRadius: 9999, paddingVertical: 16, alignItems: 'center' }}>
-                    <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.surface }}>{result.status === 'not_signed_in' ? 'Sign in' : 'Done'}</Text>
+                    <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: palette.surface }}>{result.status === 'not_signed_in' ? 'Sign in' : result.status === 'own_pass' ? 'Back to my pass' : 'Done'}</Text>
                 </TouchableOpacity>
                 {(result.status === 'connection_error' || result.status === 'not_confirmed' || result.status === 'not_found') && (
                     <TouchableOpacity onPress={run} activeOpacity={0.85} accessibilityRole="button" style={{ borderRadius: 9999, paddingVertical: 14, alignItems: 'center', borderWidth: 2, borderColor: palette.accent }}>

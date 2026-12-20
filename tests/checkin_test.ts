@@ -45,3 +45,9 @@ Deno.test('checkinCopy: no connection is not "pass not found"', () => {
     assertEquals(c.title, "Couldn't reach YenDidii");
     assert(c.body.includes('connection'));
 });
+
+Deno.test('checkinCopy: own pass', () => {
+    const c = checkinCopy({ status: 'own_pass' });
+    assertEquals(c.title, 'This is your own pass');
+    assert(c.body.includes('host'));
+});

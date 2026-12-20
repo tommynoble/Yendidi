@@ -5,7 +5,7 @@ import qrcode from 'qrcode-generator';
 
 export type CheckinStatus =
     | 'checked_in' | 'already_checked_in' | 'not_your_event' | 'not_confirmed'
-    | 'cancelled' | 'event_over' | 'not_found' | 'not_signed_in' | 'connection_error';
+    | 'cancelled' | 'event_over' | 'not_found' | 'not_signed_in' | 'connection_error' | 'own_pass';
 
 export type CheckinResult = { status: CheckinStatus; guest?: string; seats?: number; title?: string; checked_in_at?: string };
 
@@ -34,6 +34,8 @@ export function checkinCopy(r: CheckinResult): { tone: 'good' | 'warn' | 'bad'; 
             return { tone: 'good', title: 'Checked in', body: `${who}${r.title ? `\n${r.title}` : ''}` };
         case 'already_checked_in':
             return { tone: 'warn', title: 'Already checked in', body: `${who ? `${who} was` : 'This pass was'} checked in${timeText(r.checked_in_at) ? ` at ${timeText(r.checked_in_at)}` : ''}. A pass works once.` };
+        case 'own_pass':
+            return { tone: 'warn', title: 'This is your own pass', body: 'Show it to your host at the door. They scan it with their phone to check you in.' };
         case 'not_your_event':
             return { tone: 'bad', title: 'Not for your event', body: 'This pass belongs to a booking with another host. Sign in with your own host account to check in your guests.' };
         case 'not_confirmed':
