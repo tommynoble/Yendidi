@@ -79,7 +79,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     <HeartButton saved={saved} onPress={() => onToggleSaved()} size={36} iconSize={18} style={{ position: 'absolute', top: 10, right: 10 }} />
                     <AnimatedHeartOverlay visible={animatingLike} />
                 {!!item.order_deadline && isPotCountdownActive(item.order_deadline) && (
-                    <PulseBadge style={{ position: 'absolute', top: 12, left: 12, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
+                    <PulseBadge active={new Date(item.order_deadline).getTime() - Date.now() < 7 * 86400000 /* "6d left" or less, not "14d left" */} style={{ position: 'absolute', top: 12, left: 12, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
                         <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, color: 'white' }}>{formatPotCountdownShort(item.order_deadline)}</Text>
                     </PulseBadge>
                 )}
@@ -89,8 +89,8 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                   {/* Where, above the title */}
                   {!!item.location_text?.trim() && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
-                      <MapPin size={13} color={palette.accent} strokeWidth={2.25} />
-                      <Text style={{ ...type.meta, fontSize: 12.5, lineHeight: 17, fontFamily: fonts.medium, color: palette.muted, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">{item.location_text.trim()}</Text>
+                      <MapPin size={12} color={palette.accent} strokeWidth={2.25} />
+                      <Text style={{ ...type.meta, fontSize: 11.5, lineHeight: 15, fontFamily: fonts.medium, color: palette.muted, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">{item.location_text.trim()}</Text>
                     </View>
                   )}
                   {/* Title left, price right */}
