@@ -80,7 +80,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                       {!!item.order_deadline && (
                         <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                           <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
-                          <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: palette.ink, flexShrink: 1 }}>
+                          <Text style={{ ...type.body, fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold, color: palette.ink, flexShrink: 1 }}>
                             {format(new Date(item.order_deadline), "EEE, MMM d '•' h:mm a")}
                           </Text>
                         </View>
@@ -88,8 +88,8 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     </View>
                     <View style={{ alignItems: 'flex-end', minWidth: 70 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
-                        <Text style={{ ...type.card, fontSize: 15, fontFamily: fonts.bold, color: palette.ink }}>{cardCurrencyLabel(item.currency)}</Text>
-                        <Text style={{ ...type.hero, fontSize: 30, lineHeight: 36, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
+                        <Text style={{ ...type.card, fontSize: 17, fontFamily: fonts.bold, color: palette.ink }}>{cardCurrencyLabel(item.currency)}</Text>
+                        <Text style={{ ...type.hero, fontSize: 34, lineHeight: 40, fontFamily: fonts.bold, color: palette.ink }}>{item.price}</Text>
                       </View>
                       <Text style={{ ...type.meta, color: palette.bodyText }}>per seat</Text>
                     </View>
