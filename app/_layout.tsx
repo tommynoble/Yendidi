@@ -19,6 +19,7 @@ import 'react-native-reanimated';
 
 import { useColorScheme } from '@/components/useColorScheme';
 import { handleNotificationTap } from '@/lib/notificationTap';
+import { touchActivity } from '@/lib/engagement';
 import { supabase } from '@/lib/supabase';
 import * as Notifications from 'expo-notifications';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
@@ -107,6 +108,7 @@ export default function RootLayout() {
       if (session?.user && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
         // A different account on the same phone also starts clean.
         claimDeviceForUser(session.user.id, queryClient);
+        touchActivity(session.user.id);
       }
       if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session) {
         // A new install gets its Location and Notifications pop-ups one after the other from the first-run screen
@@ -187,6 +189,7 @@ export default function RootLayout() {
             <Stack.Screen name="meal/[id]" />
             <Stack.Screen name="listing/[id]" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="pass/[id]" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
+            <Stack.Screen name="checkin/[id]" options={{ gestureEnabled: false, contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="account" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="business-overview" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
             <Stack.Screen name="personal-information" options={{ contentStyle: { backgroundColor: palette.canvas, paddingHorizontal: 0 } }} />
