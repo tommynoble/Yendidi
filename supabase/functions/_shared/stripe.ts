@@ -16,14 +16,15 @@ const flatten = (value: unknown, prefix: string, out: URLSearchParams) => {
     else out.append(prefix, String(value));
 };
 
-export async function stripeRequest(method: 'GET' | 'POST', path: string, params?: Record<string, unknown>) {
+// extraHeaders: e.g. an Idempotency-Key, so a retried refund can never be sent twice
+export async function stripeRequest(method: 'GET' | 'POST', path: string, params?: Record<string, unknown>, extraHeaders?: Record<string, string>) {
     const secretKey = Deno.env.get('STRIPE_SECRET_KEY');
     if (!secretKey) throw new Error('Stripe is not configured on the server yet.');
     const body = new URLSearchParams();
     if (params) flatten(params, '', body);
     const res = await fetch(`https://api.stripe.com/v1/${path}${method === 'GET' && params ? `?${body}` : ''}`, {
         method,
-        headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+        headers: { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/x-www-form-urlencoded', ...(extraHeaders || {}) },
         body: method === 'POST' ? body : undefined,
     });
     const data = await res.json();

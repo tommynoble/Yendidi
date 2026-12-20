@@ -162,7 +162,7 @@ export default function NotificationsScreen() {
       { text: 'Not Yet', style: 'cancel' },
       { text: 'Accept', onPress: () => setStatus(item, 'Accepted') },
     ]),
-    onDecline: (item) => Alert.alert('Decline Booking', 'This booking is already paid. Declining cancels it, and the guest is not refunded automatically yet, so message them to sort it out. Decline anyway?', [
+    onDecline: (item) => Alert.alert('Decline Booking', 'Declining cancels this booking. The guest gets a full refund automatically and the seats go back on sale. Decline anyway?', [
       { text: 'Keep', style: 'cancel' },
       { text: 'Decline', style: 'destructive', onPress: () => setStatus(item, 'Cancelled') },
     ]),
