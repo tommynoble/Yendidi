@@ -27,7 +27,7 @@ type Props = {
 };
 
 // Small listing card for sideways rows: photo with the like heart and a short days-left badge, host location, title,
-// date, description, then seats left and price with a reserve button.
+// date, then seats left and price with a reserve button.
 export default function EventCardCompact({ item, saved, onToggleSaved, animatingLike = false, onPress, width = IS_TABLET ? 280 : CONTENT_W * 0.5 }: Props) {
     return (
         <View
@@ -77,11 +77,8 @@ export default function EventCardCompact({ item, saved, onToggleSaved, animating
                 </Text>
               </View>
             )}
-            <View style={{ flexGrow: 1, marginTop: 3 }}>
-              {!!item.description?.trim() && (
-                <Text style={{ ...type.meta, color: palette.bodyText }} numberOfLines={2} ellipsizeMode="tail">{item.description.trim()}</Text>
-              )}
-            </View>
+            {/* Keeps the price row at the bottom so cards side by side line up (a two-line title makes one taller) */}
+            <View style={{ flexGrow: 1 }} />
             {/* Price + reserve footer */}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.5)' }}>
               <View style={{ flexShrink: 1 }}>
