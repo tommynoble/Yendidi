@@ -1,6 +1,6 @@
 // Run: deno test supabase/functions/_shared/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { hostNewBookingEmail } from './emails.ts';
+import { hostNewBookingEmail, newMessageEmail } from './emails.ts';
 
 const booking = {
     title: 'Chop, Play & Vibe',
@@ -37,4 +37,29 @@ Deno.test('hostNewBookingEmail without earnings', () => {
 
 Deno.test('hostNewBookingEmail links to Bookings', () => {
     assert(hostNewBookingEmail(booking).html.includes('yendidii://orders'));
+});
+
+const message = { senderName: 'Naana’s Bites', body: 'Hi! Any allergies before Sunday?', conversationId: 'c0ffee00-0000-4000-8000-000000000001' };
+
+Deno.test('newMessageEmail subject', () => {
+    assertEquals(newMessageEmail(message).subject, 'New message from Naana’s Bites');
+});
+
+Deno.test('newMessageEmail caps long text', () => {
+    const e = newMessageEmail({ ...message, body: 'a'.repeat(2000) });
+    assert(e.html.includes('a'.repeat(500) + '…'));
+    assert(!e.html.includes('a'.repeat(501)));
+    assert(e.text.includes('a'.repeat(500) + '…'));
+});
+
+Deno.test('newMessageEmail escapes', () => {
+    const e = newMessageEmail({ ...message, body: '<script>alert(1)</script>' });
+    assert(e.html.includes('&lt;script&gt;'));
+    assert(!e.html.includes('<script>'));
+});
+
+Deno.test('newMessageEmail has reply button', () => {
+    const e = newMessageEmail(message);
+    assert(e.html.includes('Reply in YenDidii'));
+    assert(e.html.includes(`yendidii://messages/${message.conversationId}`));
 });

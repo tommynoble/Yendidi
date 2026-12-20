@@ -194,6 +194,27 @@ export function hostNewBookingEmail(e: { title: string; guestName: string; seats
     return { subject, html, text };
 }
 
+// To whoever received a chat message (host or guest). The text is the message as stored, which the database already
+// stripped of phone numbers, emails and links. Long messages are shortened; the full text is in the app.
+const MESSAGE_PREVIEW_CHARS = 500;
+
+export function newMessageEmail(e: { senderName: string; body: string; conversationId: string }): Email {
+    const raw = String(e.body || '').trim();
+    const preview = raw.length > MESSAGE_PREVIEW_CHARS ? `${raw.slice(0, MESSAGE_PREVIEW_CHARS)}…` : raw;
+    const subject = `New message from ${e.senderName}`;
+    const html = layout(
+        `${e.senderName} sent you a message on YenDidii.`,
+        heading('NEW MESSAGE', `From ${e.senderName}`, 'Reply in the app to keep the conversation going.') +
+        `<tr><td style="padding:16px 24px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.surface};border-radius:16px;border-left:4px solid ${C.accent};"><tr><td style="padding:14px 16px;">
+<p style="margin:0;font-size:15px;line-height:22px;color:${C.ink};white-space:pre-line;">${esc(preview)}</p></td></tr></table></td></tr>` +
+        buttons(button(`yendidii://messages/${e.conversationId}`, 'Reply in YenDidii')) +
+        `<tr><td style="padding:8px 24px 22px;"></td></tr>`,
+        "You're getting this because someone messaged you on YenDidii. We send at most one email per chat each hour.",
+    );
+    const text = `New message from ${e.senderName}:\n\n${preview}\n\nReply in the YenDidii app.\n\nQuestions? hello@yendidii.com`;
+    return { subject, html, text };
+}
+
 // A calendar invite (.ics), base64 for Resend. Uses the real start time in UTC, so every calendar shows it in its own zone.
 function calendarFile(e: GuestEventEmail): string {
     const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
