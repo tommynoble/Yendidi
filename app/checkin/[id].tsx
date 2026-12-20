@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/lib/store';
 import { palette, fonts } from '@/constants/theme';
 import { checkinCopy, type CheckinResult } from '@/lib/checkin';
+import { checkInBooking } from '@/lib/checkinClient';
 import { tapSuccess, tapWarning } from '@/lib/haptics';
 
 // Opened by scanning a guest's pass with the phone's camera (yendidii://checkin/<booking id>). Checks the booking in
@@ -33,9 +34,7 @@ export default function CheckIn() {
             if (!session) {
                 r = { status: 'not_signed_in' };
             } else {
-                const { data, error } = await supabase.rpc('check_in_guest', { p_order_id: String(id) });
-                // No signal or a server problem is not the same as a bad pass: say so, so a valid guest isn't turned away.
-                r = error ? { status: 'connection_error' } : data?.status ? data : { status: 'not_found' };
+                r = await checkInBooking(String(id), 'deep_link');
                 // A guest who scanned their own pass: they can read their own booking, another host can't.
                 if (r.status === 'not_your_event') {
                     const { data: mine } = await supabase.from('orders').select('user_id').eq('id', String(id)).maybeSingle();

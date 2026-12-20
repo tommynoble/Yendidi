@@ -22,6 +22,12 @@ export const orderIdFromScan = (text: string): string | null => {
 // The short code printed on the guest pass (and in the confirmation email): "YD-" and the first 6 characters of the booking id.
 export const passCodeOf = (orderId: string) => `YD-${String(orderId).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 
+// The code a host typed from the guest's pass, checked against this booking. "YD-5A21D6", "5a21d6" and "yd 5a2 1d6" all count.
+export const passCodeMatches = (typed: string, orderId: string): boolean => {
+    const clean = String(typed ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^YD/, '');
+    return clean.length === 6 && `YD-${clean}` === passCodeOf(orderId);
+};
+
 // The QR code as a grid of dark (true) and light squares. Level M survives a scratched screen or glare.
 export function qrMatrix(text: string): boolean[][] {
     const qr = qrcode(0, 'M');

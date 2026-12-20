@@ -1,13 +1,14 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Alert } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Alert, Linking, Platform } from 'react-native';
 import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { checkinCopy, passCodeOf } from '@/lib/checkin';
-import { checkInBooking, canScanPasses } from '@/lib/checkinClient';
+import { checkinCopy, orderIdFromScan, passCodeMatches } from '@/lib/checkin';
+import { checkInBooking, canScanPasses, type CheckinMethod } from '@/lib/checkinClient';
+import { scanQrWithPhoto, type PhotoScan } from '@/lib/qrFromPhoto';
 import { tapSuccess, tapWarning } from '@/lib/haptics';
 import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen, UserCheck, ScanLine } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
@@ -297,11 +298,13 @@ export default function OrdersScreen() {
         }
     };
 
-    // Check a guest in at the door, inside the app: the host matches the code on the guest's pass, then the server checks
-    // it (this host's event, accepted, not already used) and stamps it once. Same check as scanning the pass QR.
-    const checkInGuest = async (orderId: string) => {
+    // Check a guest in at the door, inside the app. The host takes a photo of the QR on the guest's pass; only that guest's
+    // own pass checks them in. If the QR can't be read (glare, a cracked screen), "Can't scan?" lets the host type the
+    // 6-character code from the pass instead. Never a one-tap check-in: the guest's pass has to be there either way. The
+    // server checks the rest (this host's event, accepted, used once) and records which way it was done.
+    const checkInGuest = async (orderId: string, method: CheckinMethod) => {
         setUpdatingId(orderId);
-        const result = await checkInBooking(orderId);
+        const result = await checkInBooking(orderId, method);
         setUpdatingId(null);
         const copy = checkinCopy(result);
         if (result.status === 'checked_in') tapSuccess(); else tapWarning();
@@ -309,15 +312,75 @@ export default function OrdersScreen() {
         fetchOrders();
     };
 
-    const handleCheckIn = (orderId: string, guestName: string, seats: number) => {
-        Alert.alert(
-            `Check in ${guestName}?`,
-            `Their pass should show ${passCodeOf(orderId)}.\n${seats} ${seats === 1 ? 'seat' : 'seats'}. A pass can only be checked in once.`,
+    // The typed-code backup. Alert.prompt is iOS only; on Android the host retries the photo.
+    const canTypeCode = Platform.OS === 'ios';
+    const enterCode = (orderId: string, guestName: string) => {
+        Alert.prompt(
+            `Enter ${guestName}'s pass code`,
+            'Ask the guest to open their pass. Type the 6 characters after "YD-" under the QR code.',
             [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Check in', onPress: () => checkInGuest(orderId) },
+                {
+                    text: 'Check in',
+                    onPress: (typed?: string) => {
+                        if (passCodeMatches(typed ?? '', orderId)) { checkInGuest(orderId, 'manual_code'); return; }
+                        tapWarning();
+                        Alert.alert("That code doesn't match", `It isn't the code on ${guestName}'s pass. Check the pass and try again.`, [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Try again', onPress: () => enterCode(orderId, guestName) },
+                        ]);
+                    },
+                },
             ],
+            'plain-text',
+            '',
+            'default',
         );
+    };
+
+    const handleCheckIn = async (orderId: string, guestName: string) => {
+        let scan: PhotoScan;
+        setUpdatingId(orderId); // spinner on the button while the photo is read
+        try {
+            scan = await scanQrWithPhoto();
+        } catch {
+            scan = { kind: 'none' };
+        } finally {
+            setUpdatingId(null);
+        }
+        const cancel = { text: 'Cancel', style: 'cancel' as const };
+        const again = { text: 'Take photo again', onPress: () => { handleCheckIn(orderId, guestName); } };
+        const typeCode = canTypeCode ? [{ text: "Can't scan? Enter code", onPress: () => enterCode(orderId, guestName) }] : [];
+
+        if (scan.kind === 'cancelled') return;
+        if (scan.kind === 'denied') {
+            Alert.alert(
+                'Camera is off for YenDidii',
+                scan.canAskAgain ? "Allow the camera to take a photo of the guest's pass." : "Turn on the camera for YenDidii in Settings to take a photo of the guest's pass.",
+                [scan.canAskAgain ? again : { text: 'Open Settings', onPress: () => { Linking.openSettings(); } }, ...typeCode, cancel],
+            );
+            return;
+        }
+        if (scan.kind === 'none') {
+            tapWarning();
+            Alert.alert(
+                "Couldn't read the QR code",
+                'Take the photo closer, so the QR code fills most of the picture. If the screen is dim, ask the guest to turn the brightness up.',
+                [again, ...typeCode, cancel],
+            );
+            return;
+        }
+        const scanned = orderIdFromScan(scan.text);
+        if (scanned !== orderId) {
+            tapWarning();
+            Alert.alert(
+                scanned ? `Not ${guestName}'s pass` : 'Not a YenDidii pass',
+                scanned ? `This QR code is for a different booking. Ask ${guestName} to show their own pass.` : "Ask the guest to open their pass in the YenDidii app: Bookings, then their booking, then View pass.",
+                [again, cancel],
+            );
+            return;
+        }
+        checkInGuest(orderId, 'qr_photo');
     };
 
     const handleNoShow = (orderId: string, guestName: string) => {
@@ -510,18 +573,18 @@ export default function OrdersScreen() {
                         </Text>
                     </View>
                 )}
-                {/* At the door: check the guest in after matching the code on their pass */}
+                {/* At the door: take a photo of the guest's pass QR to check them in */}
                 {CONFIRMED_STATUSES.includes(item.status) && !arrivedAt && (
                     <TouchableOpacity
-                        onPress={() => handleCheckIn(item.id, guestName, (item.order_items || []).reduce((n: number, i: any) => n + (i?.quantity || 1), 0) || 1)}
+                        onPress={() => handleCheckIn(item.id, guestName)}
                         disabled={isUpdating}
                         activeOpacity={0.85}
                         accessibilityRole="button"
-                        accessibilityLabel={`Check in ${guestName}, pass ${passCodeOf(item.id)}`}
+                        accessibilityLabel={`Check in ${guestName} by scanning their pass`}
                         style={{ marginTop: 14, paddingVertical: 13, borderRadius: 12, borderWidth: 2, borderColor: palette.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: isUpdating ? 0.7 : 1 }}
                     >
-                        {isUpdating ? <ActivityIndicator size="small" color={palette.accent} /> : <UserCheck size={18} color={palette.accent} strokeWidth={2.5} />}
-                        <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.accent }}>Check in · {passCodeOf(item.id)}</Text>
+                        {isUpdating ? <ActivityIndicator size="small" color={palette.accent} /> : <ScanLine size={18} color={palette.accent} strokeWidth={2.5} />}
+                        <Text style={{ ...type.body, fontFamily: fonts.bold, color: palette.accent }}>Check in · scan pass</Text>
                     </TouchableOpacity>
                 )}
                 {CONFIRMED_STATUSES.includes(item.status) && (

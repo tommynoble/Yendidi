@@ -32,7 +32,7 @@ export default function PassScanner({ onClose }: { onClose: () => void }) {
         locked.current = true;
         setBusy(true);
         setShown(null);
-        const result = await checkInBooking(orderId);
+        const result = await checkInBooking(orderId, 'qr_live');
         setBusy(false);
         setShown({ orderId, result, copy: checkinCopy(result) });
         if (result.status === 'checked_in') tapSuccess(); else tapWarning();

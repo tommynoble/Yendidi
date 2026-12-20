@@ -1,6 +1,6 @@
 // Run: deno test --allow-read --allow-env tests/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { checkinUrl, qrMatrix, checkinCopy, passCodeOf, orderIdFromScan } from '../lib/checkin.ts';
+import { checkinUrl, qrMatrix, checkinCopy, passCodeOf, orderIdFromScan, passCodeMatches } from '../lib/checkin.ts';
 
 const ORDER = '5a21d67a-414c-48b4-9d80-a17a01501896';
 
@@ -68,4 +68,17 @@ Deno.test('orderIdFromScan rejects anything else', () => {
     assertEquals(orderIdFromScan(`https://evil.example/?u=${checkinUrl(ORDER)}`), null);
     assertEquals(orderIdFromScan(`${checkinUrl(ORDER)}?then=delete`), null);
     assertEquals(orderIdFromScan(''), null);
+});
+
+Deno.test('passCodeMatches accepts the code however the host types it', () => {
+    assert(passCodeMatches('YD-5A21D6', ORDER));
+    assert(passCodeMatches('5a21d6', ORDER));
+    assert(passCodeMatches(' yd 5A2 1D6 ', ORDER));
+});
+
+Deno.test('passCodeMatches rejects a wrong or partial code', () => {
+    assert(!passCodeMatches('5A21D7', ORDER));
+    assert(!passCodeMatches('5A21D', ORDER));
+    assert(!passCodeMatches('', ORDER));
+    assert(!passCodeMatches('YD-', ORDER));
 });

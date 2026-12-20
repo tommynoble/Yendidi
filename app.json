@@ -2,7 +2,7 @@
   "expo": {
     "name": "YenDidii",
     "slug": "YenDidii",
-    "version": "1.0.3",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "yendidii",
@@ -88,7 +88,7 @@
         "projectId": "bc1cce68-325a-4d0d-bc40-cad945565e5e"
       }
     },
-    "runtimeVersion": "1.0.3",
+    "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://u.expo.dev/bc1cce68-325a-4d0d-bc40-cad945565e5e",
       "fallbackToCacheTimeout": 0
