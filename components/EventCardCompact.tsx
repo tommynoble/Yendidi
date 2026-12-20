@@ -9,6 +9,7 @@ import { cardCurrencyLabel } from '@/lib/money';
 import HeartButton from '@/components/HeartButton';
 import ShimmerImage from '@/components/ShimmerImage';
 import HostRow from '@/components/HostRow';
+import { tidyTitle } from '@/lib/tidyTitle';
 import StoolIcon from '@/components/StoolIcon';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
@@ -66,7 +67,7 @@ export default function EventCardCompact({ item, saved, onToggleSaved, animating
             <View style={{ marginBottom: 4 }}>
               <HostRow compact showAvatar={false} showName={false} location={item.location_text?.trim()} />
             </View>
-            <Text style={{ ...type.cardTitleSmall, color: palette.ink }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
+            <Text style={{ ...type.cardTitleSmall, color: palette.ink }} numberOfLines={2} ellipsizeMode="tail">{tidyTitle(item.title || item.name)}</Text>
             {/* When: right under the title (was a badge on the photo) */}
             {!!item.order_deadline && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>

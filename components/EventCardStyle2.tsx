@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Pressable, Dimensions } from 'react-native';
-import { Calendar as CalendarIcon, MapPin, Plus } from 'lucide-react-native';
+import { Calendar as CalendarIcon, MapPin, Plus, Users } from 'lucide-react-native';
 import { format } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
 import { formatPotCountdownShort, isPotCountdownActive } from '@/lib/countdown';
@@ -15,6 +15,7 @@ import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
 import { isBookingClosed } from '@/lib/eventTiming';
 import StoolIcon from '@/components/StoolIcon';
+import { tidyTitle } from '@/lib/tidyTitle';
 
 const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
@@ -73,10 +74,10 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     </View>
                   )}
                   {/* Title left, price right */}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: item.location_text?.trim() ? 12 : 10 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginTop: item.location_text?.trim() ? 16 : 12 }}>
                     {/* Title with the date right under it, on the left; the price sits beside them */}
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{item.title || item.name}</Text>
+                      <Text style={{ fontFamily: fonts.bold, fontSize: 20, lineHeight: 26, color: palette.accent }} numberOfLines={2} ellipsizeMode="tail">{tidyTitle(item.title || item.name)}</Text>
                       {!!item.order_deadline && (
                         <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, backgroundColor: '#FFF1EC', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
                           <CalendarIcon size={14} color={palette.accent} strokeWidth={2.25} />
@@ -101,12 +102,12 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                       onPress={() => onPress()}
                       activeOpacity={0.85}
                       accessibilityLabel="Book a seat"
-                      style={{ marginTop: 16, paddingVertical: 11, borderRadius: 10, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ marginTop: 18, paddingVertical: 11, borderRadius: 10, backgroundColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}
                     >
                       <Text style={{ ...type.body, fontSize: 14, lineHeight: 19, fontFamily: fonts.semibold, color: 'white' }} numberOfLines={1}>Book a Seat</Text>
                     </TouchableOpacity>
                   ) : (
-                    <View style={{ marginTop: 16, paddingVertical: 11, borderRadius: 10, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
+                    <View style={{ marginTop: 18, paddingVertical: 11, borderRadius: 10, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
                       <Text style={{ ...type.body, fontSize: 14, lineHeight: 19, fontFamily: fonts.semibold, color: palette.muted }} numberOfLines={1}>{item.portions_available === 0 ? 'Fully booked' : 'Booking closed'}</Text>
                     </View>
                   )}
@@ -122,12 +123,17 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     const second = guests[1]?.name;
                     const others = Math.max(0, taken - 2);
                     return (
-                      <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                      <View style={{ marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                         {/* The people */}
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
                           {guests.length === 0 && taken === 0 ? (
                             <View style={{ width: 32, height: 32, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#A89289', alignItems: 'center', justifyContent: 'center' }}>
                               <Plus size={16} color="#8A7269" />
+                            </View>
+                          ) : guests.length === 0 ? (
+                            // Someone booked but we have no face to show: a people icon instead of a "+1" bubble
+                            <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: '#EADBD3', alignItems: 'center', justifyContent: 'center' }}>
+                              <Users size={16} color={palette.muted} strokeWidth={2} />
                             </View>
                           ) : (
                             <SeatStack id={item.id} guests={guests} booked={taken} size={32} maxFaces={3} overlapPx={14} />
