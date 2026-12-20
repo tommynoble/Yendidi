@@ -1,6 +1,6 @@
-// Run: deno test --allow-read --allow-env lib/checkin_test.ts
+// Run: deno test --allow-read --allow-env tests/
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { checkinUrl, qrMatrix, checkinCopy } from './checkin.ts';
+import { checkinUrl, qrMatrix, checkinCopy } from '../lib/checkin.ts';
 
 const ORDER = '5a21d67a-414c-48b4-9d80-a17a01501896';
 
