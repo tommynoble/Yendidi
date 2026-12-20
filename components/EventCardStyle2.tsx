@@ -89,7 +89,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                   {/* Where, above the title */}
                   {!!item.location_text?.trim() && (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 11 }}>
-                      <MapPin size={13} color={palette.accent} strokeWidth={2.25} />
+                      <MapPin size={15} color={palette.accent} strokeWidth={2.25} />
                       <Text style={{ ...type.meta, fontSize: 12.5, lineHeight: 16, fontFamily: fonts.medium, color: palette.bodyText, flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">{item.location_text.trim()}</Text>
                     </View>
                   )}
