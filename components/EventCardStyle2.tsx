@@ -141,9 +141,6 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     const going = guests.reduce((sum, g) => sum + (g.seats || 1), 0);
                     const urgent = left > 0 && left <= 2;
                     const bold = { fontFamily: fonts.bold, color: palette.ink } as const;
-                    const first = guests[0]?.name;
-                    const second = guests[1]?.name;
-                    const others = Math.max(0, guests.length - 2);
                     return (
                       <View style={{ marginTop: 12, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                         {/* The people */}
@@ -153,14 +150,12 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                               <Plus size={16} color="#8A7269" />
                             </View>
                           ) : (
-                            <SeatStack id={item.id} guests={guests} booked={going} size={32} maxFaces={5} overlapPx={14} />
+                            <SeatStack id={item.id} guests={guests} booked={going} size={32} maxFaces={3} overlapPx={14} />
                           )}
                           <Text style={{ ...type.body, fontFamily: fonts.regular, color: palette.bodyText, flex: 1, minWidth: 0 }} numberOfLines={2}>
                             {guests.length === 0
                               ? (left === 0 ? <Text style={bold}>Fully booked</Text> : <><Text style={bold}>Be the first</Text> at the table</>)
-                              : guests.length >= 2
-                                ? <><Text style={bold}>{first}</Text>, <Text style={bold}>{second}</Text>{others > 0 ? ` & ${others} other${others === 1 ? '' : 's'}` : ''} going</>
-                                : <><Text style={bold}>{first}</Text>{going > 1 ? ` +${going - 1}` : ''} is going{left > 0 ? ' · be next' : ''}</>}
+                              : <><Text style={bold}>{going} guest{going === 1 ? '' : 's'}</Text> going</>}
                           </Text>
                         </View>
 
