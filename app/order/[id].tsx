@@ -20,6 +20,8 @@ import { openConversationWithHost } from '@/lib/messaging';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { REVIEW_DRAFT_PREFIX } from '@/lib/usePendingReviews';
 import { formatMoney } from '@/lib/money';
+import PassQr from '@/components/PassQr';
+import { checkinUrl } from '@/lib/checkin';
 import { earliestEventAt, bookingTiming, displayStatusFor, tableReadyNow, hasStarted, autoCompletesAt, replyBy, replyByLabel, refundLine, formatEventHero, formatEventTime, formatEventSentence, countdownLabel } from '@/lib/booking';
 
 // Placed -> Confirmed (the host's one tap) -> Doors open (by the clock, on the day) -> Completed (by itself after the dinner).
@@ -558,19 +560,16 @@ export default function OrderDetailScreen() {
                     <View style={{ position: 'absolute', right: -11, top: 0, width: 22, height: 22, borderRadius: 11, backgroundColor: palette.canvas }} />
                 </View>
 
-                {/* Pass code: bars drawn from the booking code, with the code written underneath */}
+                {/* Pass code: a QR code the host scans with their phone camera to check the guest in (lib/checkin.ts),
+                    with the booking code written underneath */}
                 <View style={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20 }}>
-                    <View>
-                        <View style={{ height: large ? 96 : 36, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', opacity: passVoid ? 0.18 : 1 }}>
-                            {passBars.map((bar, i) => (
-                                <View key={i} style={{ flex: bar.w, backgroundColor: bar.dark ? (large ? palette.ink : palette.inkSoft) : 'transparent' }} />
-                            ))}
-                        </View>
-                        {/* Stamped across the code so it can't be used at the door */}
-                        {passVoid && (
+                    <View style={{ alignItems: 'center' }}>
+                        <PassQr value={checkinUrl(String(order.id))} size={large ? 210 : 120} faded={passVoid || passUsed} />
+                        {/* Stamped across the code so it can't be used at the door again */}
+                        {(passVoid || passUsed) && (
                             <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}>
                                 <View style={{ paddingHorizontal: 14, paddingVertical: 4, borderRadius: 8, borderWidth: 2.5, borderColor: palette.accent, transform: [{ rotate: '-6deg' }], backgroundColor: palette.surface }}>
-                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: large ? 22 : 14, letterSpacing: 3, color: palette.accent }}>{passVoidLabel}</Text>
+                                    <Text style={{ fontFamily: fonts.extrabold, fontSize: large ? 22 : 14, letterSpacing: 3, color: palette.accent }}>{passVoid ? passVoidLabel : 'CHECKED IN'}</Text>
                                 </View>
                             </View>
                         )}
@@ -580,6 +579,11 @@ export default function OrderDetailScreen() {
                     {passVoid && (
                         <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, textAlign: 'center', marginTop: 10 }}>
                             {isCancelled ? 'This booking was cancelled, so the pass no longer works.' : 'This table is over, so the pass no longer works.'}
+                        </Text>
+                    )}
+                    {passUsed && !passVoid && (
+                        <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, textAlign: 'center', marginTop: 10 }}>
+                            {`Checked in at ${format(new Date(order.checked_in_at), 'h:mm a')}. Enjoy your table!`}
                         </Text>
                     )}
                     {!!eventAt && !passVoid && (
@@ -621,24 +625,16 @@ export default function OrderDetailScreen() {
     // can't be shown at the door again.
     const passVoid = isCancelled || isCompleted || (!!eventAt && eventAt.getTime() + 6 * 60 * 60 * 1000 < Date.now());
     const passVoidLabel = isCancelled ? 'CANCELLED' : 'VOID';
+    // The pass only exists once the host accepts the booking; until then the guest sees that it's on its way.
+    const passPending = order.status === 'New';
+    // Scanned at the door already: each pass works once.
+    const passUsed = !!order.checked_in_at;
 
     const firstItem = order.order_items?.[0];
     const firstItemTitle = firstItem?.listings?.title || 'Meal';
 
     // Guest pass: a short code from the booking id, bars drawn from it, and the add-to-calendar / directions links.
     const passCode = `YD-${String(order.id).replace(/-/g, '').slice(0, 6).toUpperCase()}`;
-    const passBars = (() => {
-        let seed = 7;
-        for (const ch of passCode) seed = (seed * 31 + ch.charCodeAt(0)) % 100003;
-        const out: { w: number; dark: boolean }[] = [];
-        for (let i = 0; i < 46; i++) {
-            seed = (seed * 1103 + 12345) % 100003;
-            out.push({ w: 1 + (seed % 3), dark: true });
-            seed = (seed * 1103 + 12345) % 100003;
-            out.push({ w: 1 + (seed % 2), dark: false });
-        }
-        return out;
-    })();
     const calendarUrl = (() => {
         if (!eventAt) return '';
         const stamp = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, '');
@@ -1047,21 +1043,24 @@ export default function OrderDetailScreen() {
                     <CardTitle compact icon={Ticket} title="Passes" />
                     <TouchableOpacity
                         onPress={() => setPassOpen(true)}
+                        disabled={passPending}
                         activeOpacity={0.85}
                         accessibilityRole="button"
-                        accessibilityLabel="View your guest pass"
+                        accessibilityLabel={passPending ? 'Your guest pass appears once the host confirms your booking' : 'View your guest pass'}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20, backgroundColor: palette.surface, borderWidth: 1, borderColor: CARD_BORDER, shadowColor: palette.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 }}
                     >
                         <View style={{ flex: 1 }}>
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>{passVoid ? `Guest pass · ${isCancelled ? 'Cancelled' : 'Void'}` : 'Your guest pass'}</Text>
-                            <Text numberOfLines={1} style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, marginTop: 2 }}>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>{passVoid ? `Guest pass · ${isCancelled ? 'Cancelled' : 'Void'}` : passPending ? 'Your pass is on its way' : passUsed ? 'Guest pass · Checked in' : 'Your guest pass'}</Text>
+                            <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: palette.muted, marginTop: 2 }}>
                                 {passVoid
                                     ? (isCancelled ? 'The booking was cancelled' : 'Used: the table is over')
-                                    : `${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}${shownAt ? ` · ${format(shownAt, 'EEE d MMM')} · ${format(shownAt, 'h:mm a')}` : ''}`}
+                                    : passPending
+                                        ? `It appears here once ${hostName} confirms your booking`
+                                        : `${seatCount} ${seatCount === 1 ? 'seat' : 'seats'}${shownAt ? ` · ${format(shownAt, 'EEE d MMM')} · ${format(shownAt, 'h:mm a')}` : ''}`}
                             </Text>
                         </View>
-                        <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>View pass</Text>
-                        <ChevronRight size={18} color={palette.accent} />
+                        {!passPending && <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.accent }}>View pass</Text>}
+                        {!passPending && <ChevronRight size={18} color={palette.accent} />}
                     </TouchableOpacity>
                 </View>
 
@@ -1167,7 +1166,7 @@ export default function OrderDetailScreen() {
                         <View style={{ width: 44 }} />
                     </View>
                     <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-                        {passOpen && renderPass(true)}
+                        {passOpen && !passPending && renderPass(true)}
                         <TouchableOpacity onPress={() => setPassOpen(false)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Close" style={{ marginTop: 18, height: 50, borderRadius: 25, borderWidth: 1.5, borderColor: palette.accent, alignItems: 'center', justifyContent: 'center' }}>
                             <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.accent }}>Close</Text>
                         </TouchableOpacity>

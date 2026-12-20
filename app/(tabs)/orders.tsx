@@ -6,7 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen } from 'lucide-react-native';
+import { MessageCircle, Clock, CheckCircle, ChefHat, ShoppingBag, ChevronRight, XCircle, Check, X, User, Star, UserX, DoorOpen, UserCheck } from 'lucide-react-native';
 import { useAppStore } from '@/lib/store';
 import { getDishImage } from '@/constants/Images';
 import ProcessLoader from '@/components/ProcessLoader';
@@ -42,6 +42,8 @@ type Order = {
     cook_id?: string;
     /** the host marked this guest as not coming (the booking still completes, but no review or points) */
     no_show?: boolean;
+    /** When the host scanned the guest's pass at the door (check_in_guest) */
+    checked_in_at?: string | null;
     /** set by the server: host_no_reply (expired), host_declined, guest_cancelled, cancelled */
     cancellation_reason?: string | null;
     refund_status?: string | null;
@@ -472,7 +474,15 @@ export default function OrdersScreen() {
                 {/* Once confirmed there's nothing to do: the booking finishes by itself. After the start the host can finish it
                     early or mark a guest who didn't come. */}
                 {CONFIRMED_STATUSES.includes(item.status) && (
-                    !started ? (
+                    item.checked_in_at ? (
+                        // Scanned in at the door: they're here, so there's no no-show to mark.
+                        <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.08)' }}>
+                            <UserCheck size={16} color={palette.accent} strokeWidth={2.5} />
+                            <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.ink, flex: 1 }}>
+                                Arrived at {format(new Date(item.checked_in_at), 'h:mm a')}
+                            </Text>
+                        </View>
+                    ) : !started ? (
                         <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(194, 83, 39,0.08)' }}>
                             <Check size={16} color={palette.accent} strokeWidth={2.5} />
                             <Text style={{ ...type.meta, color: palette.ink, flex: 1 }}>
