@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Pressable, Dimensions } from 'react-native';
+import { View, Text, TouchableOpacity, Pressable, Dimensions, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Calendar as CalendarIcon, MapPin, Plus, Users } from 'lucide-react-native';
 import { format } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
@@ -21,6 +22,21 @@ const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
 const cardWidth = IS_TABLET ? width / 2 : width;
 
+// The photo is sized from the phone's height so the top of the next card always peeks in under this one (a hint to scroll).
+// Measured on an iPhone Pro Max: the first card of a section starts ~236pt below the top safe area (header, search, chips,
+// section title), the tab bar takes ~54pt above the bottom safe area, cards are 36pt apart, and the card without its photo
+// is ~249pt tall. The photo gets whatever is left after a 56pt peek, between 150 (small phones) and 210 (the full size).
+const PEEK = 56;
+const ABOVE_CARD = 236;
+const TAB_BAR = 54;
+const CARD_GAP = 36;
+const CARD_WITHOUT_PHOTO = 249;
+export function cardPhotoHeight(screenHeight: number, safeTop: number, safeBottom: number): number {
+    if (IS_TABLET) return 210;
+    const room = screenHeight - safeTop - ABOVE_CARD - safeBottom - TAB_BAR - CARD_GAP - PEEK - CARD_WITHOUT_PHOTO;
+    return Math.round(Math.max(150, Math.min(210, room)));
+}
+
 type Props = {
     /** a listing row from Supabase, with its `profiles` join */
     item: any;
@@ -35,6 +51,9 @@ type Props = {
 // STYLE 2 — the readability layout: big landscape photo, title and date left with the price right, then a "Book a Seat" button, then the guest chips, seats-left pill and a "View Details" link.
 export default function EventCardStyle2({ item, saved, onToggleSaved, animatingLike = false, onPress, marginBottom = 36 }: Props) {
     const guests = useListingGuests(item.id);
+    const { height: screenHeight } = useWindowDimensions();
+    const insets = useSafeAreaInsets();
+    const photoHeight = cardPhotoHeight(screenHeight, insets.top, insets.bottom);
     return (
         <View
             style={{
@@ -54,8 +73,8 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                 style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.97 : 1 }] })}
               >
                 <View style={{ backgroundColor: palette.surface, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(194, 83, 39,0.35)' }}>
-                  {/* a shorter photo (210px at this width, was 300) so the next card peeks in under it */}
-                  <LandscapePhoto source={getDishImage(item.title || item.name, item.image)} ratio={(cardWidth - 34) / 210}>
+                  {/* the photo height comes from the screen (cardPhotoHeight above) so the next card peeks in under it */}
+                  <LandscapePhoto source={getDishImage(item.title || item.name, item.image)} ratio={(cardWidth - 34) / photoHeight}>
                     <HeartButton saved={saved} onPress={() => onToggleSaved()} size={36} iconSize={18} style={{ position: 'absolute', top: 10, right: 10 }} />
                     <AnimatedHeartOverlay visible={animatingLike} />
                 {!!item.order_deadline && isPotCountdownActive(item.order_deadline) && (
