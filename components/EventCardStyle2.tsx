@@ -24,12 +24,12 @@ const cardWidth = IS_TABLET ? width / 2 : width;
 
 // The photo is sized from the phone's height so the top of the next card always peeks in under this one (a hint to scroll).
 // Measured on an iPhone Pro Max: the first card of a section starts ~236pt below the top safe area (header, search, chips,
-// section title), the tab bar takes ~54pt above the bottom safe area, cards are 36pt apart, and the card without its photo
-// is ~233pt tall. The photo gets whatever is left after a 44pt peek, between 178 (small phones) and 238 (the full size).
-const PEEK = 44;
+// section title), the tab bar takes ~54pt above the bottom safe area, the first two cards are 24pt apart, and the card without its photo
+// is ~233pt tall. The photo gets whatever is left after a 56pt peek, between 178 (small phones) and 238 (the full size).
+const PEEK = 56;
 const ABOVE_CARD = 236;
 const TAB_BAR = 54;
-const CARD_GAP = 36;
+const CARD_GAP = 24;
 const CARD_WITHOUT_PHOTO = 233;
 export function cardPhotoHeight(screenHeight: number, safeTop: number, safeBottom: number): number {
     if (IS_TABLET) return 238;

@@ -21,6 +21,7 @@ import { formatDistanceToNow, format, parseISO } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { syncWatch } from '@/lib/engagement';
 import ProcessLoader from '@/components/ProcessLoader';
 import AvatarStack from '@/components/AvatarStack';
 import { formatPotCountdownBadge, formatPotCountdownCompactBadge, isPotCountdownActive } from '@/lib/countdown';
@@ -229,6 +230,7 @@ export default function HomeScreen() {
         : [...ids, listingId];
       await AsyncStorage.setItem('yendidii_favorites', JSON.stringify(updated));
       setSavedIds(updated);
+      syncWatch(listingId, !isCurrentlySaved);
     } catch (_) {}
   }, []);
 
@@ -1336,7 +1338,7 @@ export default function HomeScreen() {
                       onToggleSaved={() => toggleSaved(hero.id)}
                       animatingLike={!!animatingLikes[hero.id]}
                       onPress={() => handleCardPress(hero.id)}
-                      marginBottom={heroIndex === heroArr.length - 1 ? 34 : 36}
+                      marginBottom={heroIndex === heroArr.length - 1 ? 34 : 24}
                     />
                   ))}
                 </View>
