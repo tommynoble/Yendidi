@@ -4,9 +4,9 @@ import { Image } from '@/components/AppImage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { tapSelect, tapSuccess } from '@/lib/haptics';
-import { ChevronLeft, ShoppingCart, CheckCircle, Home, Receipt, ShieldCheck, Minus, Plus, Trash2, Smartphone, CreditCard, Tag, X, Check } from 'lucide-react-native';
+import { ChevronLeft, ShoppingCart, CheckCircle, Home, MapPin, Receipt, ShieldCheck, Minus, Plus, Trash2, Smartphone, CreditCard, Tag, X, Check } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore, itemCurrency } from '@/lib/store';
 import { formatMoney } from '@/lib/money';
 import { supabase } from '@/lib/supabase';
@@ -18,9 +18,10 @@ import ProcessLoader from '@/components/ProcessLoader';
 import MessagesIcon from '@/components/MessagesIcon';
 import { clipboardAvailable, pasteText } from '@/lib/clipboard';
 import { palette, fonts } from '@/constants/theme';
-import { FREE_RESERVATIONS, STRIPE_CHECKOUT } from '@/lib/launchMode';
+import { FREE_RESERVATIONS, STRIPE_CHECKOUT, bookingOpenFor, BOOKING_OPENS_SOON_MESSAGE } from '@/lib/launchMode';
 import { configForCurrency } from '@/lib/countries';
 import * as WebBrowser from 'expo-web-browser';
+import { askPromoOptInOnce } from '@/lib/engagement';
 
 const DINE_IN_IMAGE = require('@/assets/images/dine_in_2.jpg');
 
@@ -41,6 +42,8 @@ const describeCheckoutError = (code?: string) => {
         case 'item_not_found': return 'One of the items in your cart is no longer available.';
         case 'not_taking_bookings': return 'The host has paused bookings for one of these dinners. Please remove it from your cart.';
         case 'event_cancelled': return 'One of these dinners has been cancelled by the host. Please remove it from your cart.';
+        case 'booking_opens_soon': return BOOKING_OPENS_SOON_MESSAGE;
+        case 'use_stripe_checkout': return 'Please update the app to pay for this event.';
         case 'booking_closed': return 'Booking for one of these tables has closed. Hosts prepare the night before, so seats close at 11:59 PM the night before the dinner.';
         case 'empty_cart': return 'No seats yet.';
         case 'promo_not_found': return 'Invalid or expired code';
@@ -132,6 +135,23 @@ export default function CartScreen() {
     // £ and $ events are paid through Stripe's own page; cedi events through Paystack (or free during the launch).
     const usesStripe = STRIPE_CHECKOUT && configForCurrency(cartCurrency)?.checkout === 'stripe';
     const freeCheckout = FREE_RESERVATIONS && !usesStripe;
+    // Ghana (cedi) events can't be booked until Paystack is live
+    const opensSoon = cartItems.length > 0 && !bookingOpenFor(cartCurrency);
+
+    // Where the event happens: the host's home, or a place they picked ("other", e.g. a hall or a park). The banner and the
+    // bottom bar say which, so nobody expects someone's living room and finds a venue. Older events have no answer: neutral wording.
+    const firstListingId = cartItems[0]?.id;
+    const { data: eventPlace } = useQuery({
+        queryKey: ['cart-event-place', firstListingId],
+        queryFn: async () => {
+            const { data } = await supabase.from('listings').select('location_method, location_text').eq('id', firstListingId!).maybeSingle();
+            return data as { location_method: 'home' | 'other' | null; location_text: string | null } | null;
+        },
+        enabled: !!firstListingId,
+        staleTime: 5 * 60 * 1000,
+    });
+    const placeMethod = eventPlace?.location_method ?? null;
+    const placeArea = (eventPlace?.location_text || '').trim();
 
     const [checkingPromo, setCheckingPromo] = useState(false);
 
@@ -209,7 +229,7 @@ export default function CartScreen() {
         fetchUserInfo();
     }, []);
 
-    const canSubmit = freeCheckout || usesStripe || !!paymentMethod;
+    const canSubmit = !opensSoon && (freeCheckout || usesStripe || !!paymentMethod);
 
     // The booking is in: empty the cart and tell the guest.
     const completeBooking = (title: string, message: string) => {
@@ -218,7 +238,8 @@ export default function CartScreen() {
         handleRemovePromo();
         setOrderNotes('');
         tapSuccess();
-        Alert.alert(title, message, [{ text: 'View Seats', onPress: () => router.replace('/(tabs)/orders') }]);
+        // Then, once ever, offer "Tips & new tables" (lib/engagement.ts)
+        Alert.alert(title, message, [{ text: 'View Seats', onPress: () => { router.replace('/(tabs)/orders'); setTimeout(() => { askPromoOptInOnce(); }, 700); } }]);
     };
 
     // After Stripe's page closes (paid, backed out, or swiped away): the server asks Stripe itself whether the payment
@@ -281,6 +302,10 @@ export default function CartScreen() {
     };
 
     const handlePlaceOrder = async () => {
+        if (opensSoon) {
+            Alert.alert('Booking opens soon', BOOKING_OPENS_SOON_MESSAGE);
+            return;
+        }
         if (!freeCheckout && !usesStripe && !paymentMethod) {
             Alert.alert('Payment Required', 'Please select a payment method to continue.');
             return;
@@ -477,12 +502,16 @@ export default function CartScreen() {
                             style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '55%', justifyContent: 'flex-end', paddingHorizontal: 16, paddingBottom: 14, paddingTop: 10 }}
                         >
                             <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999, marginBottom: 6 }}>
-                                <Home size={12} color="#FFFFFF" />
+                                {placeMethod === 'other' ? <MapPin size={12} color="#FFFFFF" /> : <Home size={12} color="#FFFFFF" />}
                                 <Text style={{ fontFamily: fonts.bold, fontSize: 10, color: '#FFFFFF', letterSpacing: 0.8, textTransform: 'uppercase' }}>Dine-in</Text>
                             </View>
-                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 17, lineHeight: 22, color: '#FFFFFF' }}>You'll eat at the host's home</Text>
-                            <Text style={{ fontFamily: fonts.medium, fontSize: 11.5, lineHeight: 16, color: 'rgba(255,255,255,0.9)', marginTop: 2 }} numberOfLines={2}>
-                                A shared table, not a delivery. You'll get the address once you've booked.
+                            <Text style={{ fontFamily: fonts.extrabold, fontSize: 17, lineHeight: 22, color: '#FFFFFF' }}>
+                                {placeMethod === 'home' ? "You'll eat at the host's home" : placeMethod === 'other' ? (placeArea ? `You'll eat together in ${placeArea}` : "You'll eat at the host's chosen spot") : "You'll eat at the host's table"}
+                            </Text>
+                            <Text style={{ fontFamily: fonts.medium, fontSize: 11.5, lineHeight: 16, color: 'rgba(255,255,255,0.9)', marginTop: 2 }}>
+                                {placeMethod === 'other'
+                                    ? "A shared table at a spot the host picked, not a delivery. You'll get the exact address once you've booked."
+                                    : "A shared table, not a delivery. You'll get the address once you've booked."}
                             </Text>
                         </LinearGradient>
                     </View>
@@ -665,8 +694,21 @@ export default function CartScreen() {
                     </View>
                 )}
 
+                {/* Ghana (cedi) events while Paystack isn't live: nothing to pay with yet */}
+                {opensSoon && (
+                    <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
+                        <View style={{ backgroundColor: '#FFF8F4', borderRadius: 22, borderWidth: 1.5, borderColor: 'rgba(194,83,39,0.3)', padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                            <ShieldCheck size={20} color={palette.accent} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: palette.ink }}>Booking opens soon</Text>
+                                <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: palette.muted, marginTop: 2 }}>{BOOKING_OPENS_SOON_MESSAGE}</Text>
+                            </View>
+                        </View>
+                    </View>
+                )}
+
                 {/* Payment Method (Paystack, cedi events) */}
-                {!freeCheckout && !usesStripe && (
+                {!freeCheckout && !usesStripe && !opensSoon && (
                 <View style={{ paddingHorizontal: 20, marginTop: 28 }}>
                     <Text style={sectionTitle}>How would you like to pay?</Text>
                     {PAYMENT_OPTIONS.map((option) => {
@@ -719,9 +761,9 @@ export default function CartScreen() {
                 style={{ position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: palette.surface, borderTopWidth: 1, borderTopColor: 'rgba(221,193,182,0.6)', paddingHorizontal: 20, paddingTop: 14, paddingBottom: insets.bottom + 14, shadowColor: palette.ink, shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.08, shadowRadius: 12, elevation: 12 }}
             >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                    <Home size={15} color={palette.accent} />
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.ink, flex: 1 }} numberOfLines={1}>
-                        {seatCount} {seatCount === 1 ? 'seat' : 'seats'} · dine-in at the host's home
+                    {placeMethod === 'other' ? <MapPin size={15} color={palette.accent} /> : <Home size={15} color={palette.accent} />}
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.ink, flex: 1 }}>
+                        {seatCount} {seatCount === 1 ? 'seat' : 'seats'} · {placeMethod === 'home' ? "dine-in at the host's home" : placeMethod === 'other' ? "dine-in at the host's chosen spot" : 'dine-in'}
                     </Text>
                     <Text style={{ fontFamily: fonts.extrabold, fontSize: 18, color: palette.accent }}>{freeCheckout ? 'Free' : formatMoney(total, cartCurrency, 2)}</Text>
                 </View>
@@ -735,7 +777,7 @@ export default function CartScreen() {
                         <ActivityIndicator color="white" />
                     ) : (
                         <>
-                            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: '#FFFFFF' }}>{freeCheckout ? 'Reserve seat' : usesStripe || paymentMethod ? `Pay ${formatMoney(total, cartCurrency, 2)}` : 'Choose how to pay'}</Text>
+                            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: '#FFFFFF' }}>{opensSoon ? 'Booking opens soon' : freeCheckout ? 'Reserve seat' : usesStripe || paymentMethod ? `Pay ${formatMoney(total, cartCurrency, 2)}` : 'Choose how to pay'}</Text>
                             {canSubmit ? <CheckCircle size={18} color="white" /> : null}
                         </>
                     )}
