@@ -20,6 +20,7 @@ import 'react-native-reanimated';
 import { useColorScheme } from '@/components/useColorScheme';
 import { handleNotificationTap } from '@/lib/notificationTap';
 import { touchActivity } from '@/lib/engagement';
+import { isSafeToRestart, updateIfAvailable } from '@/lib/appUpdates';
 import { supabase } from '@/lib/supabase';
 import * as Notifications from 'expo-notifications';
 import { registerForPushNotificationsAsync } from '@/lib/notifications';
@@ -128,6 +129,22 @@ export default function RootLayout() {
         queryClient.invalidateQueries({ queryKey: ['unread-chats'] });
         queryClient.invalidateQueries({ queryKey: ['notifications-orders'] });
       }
+    });
+    return () => sub.remove();
+  }, []);
+
+  // A new silent update switches on as soon as it's safe, not only after a full close and reopen (see lib/appUpdates.ts).
+  // Checked at start and on every return from the background. Not on 'inactive' (Stripe's payment sheet, Face ID, the
+  // notification centre), so coming back from paying never triggers a restart.
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  useEffect(() => {
+    const canRestart = () => isSafeToRestart(pathnameRef.current);
+    updateIfAvailable(canRestart);
+    let previous = AppState.currentState;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && previous === 'background') updateIfAvailable(canRestart);
+      previous = state;
     });
     return () => sub.remove();
   }, []);
