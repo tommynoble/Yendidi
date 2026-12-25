@@ -14,6 +14,9 @@ const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE
 // Launch switch. While the secret FREE_RESERVATIONS is "true", a seat is confirmed without taking any payment (no Paystack check).
 // Delete the secret (or set it to anything else) when live payments are ready and every seat has to be paid for again.
 const FREE_RESERVATIONS = Deno.env.get('FREE_RESERVATIONS') === 'true';
+// Paystack (cedi events) takes real bookings only once the PAYSTACK_LIVE secret is "true". Until then Ghana events show
+// "Booking opens soon" in the app, and this refuses them too, so a changed app can't book with a test payment.
+const PAYSTACK_LIVE = Deno.env.get('PAYSTACK_LIVE') === 'true';
 
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
@@ -49,6 +52,15 @@ Deno.serve(async (req) => {
             if (freeError) return json({ ok: false, error: freeError.message }, 400);
             return json(freePlaced);
         }
+
+        // Paid bookings through here are cedi events only: $ and £ events are paid on Stripe's page (stripe-checkout),
+        // so a cart in any other currency is refused instead of being matched against a Paystack (cedi) payment.
+        const listingIds = (Array.isArray(items) ? items : []).map((i: any) => i?.listing_id).filter(Boolean);
+        const { data: cartListings } = await admin.from('listings').select('currency').in('id', listingIds);
+        if (!cartListings?.length || cartListings.some((l: any) => (l.currency || 'GHS') !== 'GHS')) {
+            return json({ ok: false, error: 'use_stripe_checkout' }, 400);
+        }
+        if (!PAYSTACK_LIVE) return json({ ok: false, error: 'booking_opens_soon' }, 400);
 
         const secretKey = Deno.env.get('PAYSTACK_SECRET_KEY');
         if (!secretKey) return json({ ok: false, error: 'Paystack is not configured on the server yet.' }, 500);

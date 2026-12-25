@@ -8,6 +8,14 @@ import { registerForPushNotificationsAsync } from '@/lib/notifications';
 import { markPermissionsPrimed } from '@/lib/permissionsOnboarding';
 import { palette } from '@/constants/theme';
 
+// The guest's country, from the same location fix. Only for people who never applied to host: a host's country comes
+// from their kitchen address and decides their events' currency, so a trip abroad (or a reinstall) must never change it.
+async function saveGuestCountry(userId: string, geo?: Location.LocationGeocodedAddress) {
+    const code = geo?.isoCountryCode?.toUpperCase();
+    if (!code || !/^[A-Z]{2}$/.test(code)) return;
+    await supabase.from('profiles').update({ country_code: code }).eq('id', userId).is('cook_application_status', null);
+}
+
 // Android-only background version of the location save below. Every failure is swallowed: location is a
 // nice-to-have and must never block or crash onboarding.
 async function saveLocationInBackground() {
@@ -22,6 +30,7 @@ async function saveLocationInBackground() {
             longitude: loc.coords.longitude,
             location: parts.join(', ') || undefined,
         }).eq('id', user.id);
+        await saveGuestCountry(user.id, geo);
     } catch {
         // No fix, geocoder unavailable (e.g. emulator) or offline: skip quietly.
     }
@@ -53,6 +62,7 @@ export default function PermissionsOnboardingScreen() {
                             longitude: loc.coords.longitude,
                             location: parts.join(', ') || undefined,
                         }).eq('id', user.id);
+                        await saveGuestCountry(user.id, geo);
                     }
                 }
             } catch {

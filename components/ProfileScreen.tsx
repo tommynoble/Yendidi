@@ -8,6 +8,7 @@ import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
+import { setPromoPush } from '@/lib/engagement';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { loadPreferences, GuestPreferences } from '@/lib/preferencesOnboarding';
 import { PRIVATE_QUESTION_ID, GUEST_QUESTIONS } from '@/constants/guestQuestions';
@@ -43,6 +44,10 @@ const LOYALTY_TIERS = [
     { key: 'bonwire', label: 'Bonwire', min: 1500 },
     { key: 'obrempong', label: 'Obrempong', min: 3000 },
 ];
+
+// The reward code side of the card (SANKOFA20, 20% off) is switched off for now; the code itself is also turned off in promo_codes.
+// Set back to true to show the "Reward Code" side again.
+const SHOW_REWARD_CODE = false;
 
 const getTierInfo = (points: number) => {
     let currentIndex = 0;
@@ -134,6 +139,8 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
     const { width: screenWidth } = useWindowDimensions();
 
     const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+    // "Tips & new tables": changed here at once, saved in the background, put back if saving fails
+    const [promoOverride, setPromoOverride] = useState<boolean | null>(null);
     const [isFlipped, setIsFlipped] = useState(false);
     const [copied, setCopied] = useState(false);
     const flipAnimation = React.useRef(new Animated.Value(0)).current;
@@ -570,6 +577,12 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
 
 
 
+    const promoOn = promoOverride ?? !!profile.promo_push;
+    const togglePromo = (on: boolean) => {
+        setPromoOverride(on);
+        setPromoPush(on).then((ok) => { if (!ok) setPromoOverride(!on); }).catch(() => setPromoOverride(!on));
+    };
+
     const SETTINGS_ITEMS = [
         {
             id: 'personal',
@@ -601,6 +614,15 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
             icon: Bell,
             isSwitch: true
         },
+        // Promotional pushes ("New near you"): only with an explicit yes, as Apple requires (lib/engagement.ts)
+        {
+            id: 'promo',
+            title: 'Tips & new tables',
+            icon: Sparkles,
+            isSwitch: true,
+            switchValue: promoOn,
+            onSwitch: togglePromo,
+        },
         {
             id: 'privacy',
             title: 'Privacy & Security',
@@ -629,6 +651,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
         address: { tile: '#FFF7ED', tint: '#EA580C', sub: profile.location || 'Where you are' },
         payment: { tile: '#ECFDF5', tint: '#047857', sub: isCookMode ? 'Your earnings and payouts' : 'Cards and mobile money' },
         notifications: { tile: '#FFF7F2', tint: '#B85226', sub: notificationsEnabled ? 'Push alerts are on' : 'Push alerts are off' },
+        promo: { tile: '#FFF7F2', tint: '#B85226', sub: promoOn ? 'New tables near you, at most weekly' : 'Off' },
         privacy: { tile: '#F4F4F5', tint: '#52372A', sub: 'Account security, data & deletion' },
         help: { tile: '#FFF7F2', tint: '#B85226', sub: SUPPORT_EMAIL },
     };
@@ -824,15 +847,6 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                     </Text>
                                 </TouchableOpacity>
 
-                                <TouchableOpacity
-                                    className="flex-row items-center gap-1.5 mt-1.5"
-                                    onPress={() => { setLocationDraft(profile.location || ''); setLocationCoords(null); setLocationEdit(true); }}
-                                >
-                                    <MapPin size={14} color="#D4693A" />
-                                    <Text className="text-meta font-sans flex-1" numberOfLines={1} style={{ color: palette.bodyText }}>
-                                        {profile.location || 'Greater Accra, Ghana'}
-                                    </Text>
-                                </TouchableOpacity>
                             </View>
                             <TouchableOpacity onPress={openMyProfile} hitSlop={{ top: 16, bottom: 16, left: 12, right: 12 }} accessibilityRole="button" accessibilityLabel="Open your profile" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(194, 83, 39,0.12)', alignItems: 'center', justifyContent: 'center' }}>
                                 <ChevronRight size={18} color={palette.accent} />
@@ -929,12 +943,12 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                         <View className="mb-6">
                             <View className="flex-row justify-between items-end px-6 mb-3">
                                 <Text className="text-card font-bold text-brand-ink font-sans-bold">
-                                    Rewards & Discounts
+                                    {SHOW_REWARD_CODE ? 'Rewards & Discounts' : 'Rewards'}
                                 </Text>
                             </View>
 
                             {/* Switch between the two sides of the card: clearer than tapping the card to flip it */}
-                            <View className="mx-6 mb-3" style={{ flexDirection: 'row', backgroundColor: palette.inkWash, borderRadius: 9999, padding: 4 }}>
+                            {SHOW_REWARD_CODE && <View className="mx-6 mb-3" style={{ flexDirection: 'row', backgroundColor: palette.inkWash, borderRadius: 9999, padding: 4 }}>
                                 {[{ label: 'Your Tier', back: false }, { label: 'Reward Code', back: true }].map((opt) => {
                                     const active = isFlipped === opt.back;
                                     return (
@@ -950,15 +964,16 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         </TouchableOpacity>
                                     );
                                 })}
-                            </View>
+                            </View>}
 
                             {/* The card is always shown in full, and a little shorter than before. Tapping it still flips it. */}
                             <View className="mx-6" style={{ height: 172, borderRadius: 24 }}>
                             <TouchableOpacity 
                                 activeOpacity={0.95} 
                                 onPress={toggleFlip}
+                                disabled={!SHOW_REWARD_CODE}
                                 style={{ height: 172 }}
-                                accessibilityLabel={isFlipped ? 'Reward code. Tap to see your tier' : 'Your tier. Tap to see your reward code'}
+                                accessibilityLabel={!SHOW_REWARD_CODE ? 'Your tier' : isFlipped ? 'Reward code. Tap to see your tier' : 'Your tier. Tap to see your reward code'}
                             >
                                 {/* FRONT SIDE */}
                                 <Animated.View 
@@ -1023,7 +1038,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                 </Animated.View>
 
                                 {/* BACK SIDE */}
-                                <Animated.View 
+                                {SHOW_REWARD_CODE && <Animated.View 
                                     style={{
                                         transform: [{ rotateY: backInterpolate }],
                                         opacity: backOpacity,
@@ -1076,7 +1091,7 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                             Show it at checkout
                                         </Text>
                                     </View>
-                                </Animated.View>
+                                </Animated.View>}
                             </TouchableOpacity>
                             </View>
                         </View>
@@ -1106,11 +1121,11 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
                                         <TouchableOpacity
                                             key={item.id}
                                             // the whole row is tappable; the notifications row toggles its switch
-                                            onPress={item.isSwitch ? () => handleToggleNotifications(!notificationsEnabled) : item.action}
+                                            onPress={item.isSwitch ? () => (item.onSwitch ?? handleToggleNotifications)(!(item.switchValue ?? notificationsEnabled)) : item.action}
                                             activeOpacity={0.7}
                                             accessibilityRole={item.isSwitch ? 'switch' : 'button'}
                                             accessibilityLabel={item.title}
-                                            accessibilityState={item.isSwitch ? { checked: notificationsEnabled } : undefined}
+                                            accessibilityState={item.isSwitch ? { checked: item.switchValue ?? notificationsEnabled } : undefined}
                                             style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 19, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: 'rgba(242,223,213,0.7)' }}
                                         >
                                             {/* one brand tile for every row, the same accent tint as the icon tiles on the event page */}
@@ -1125,8 +1140,8 @@ export default function ProfileScreen({ showBack = false }: { showBack?: boolean
 
                                             {item.isSwitch ? (
                                                 <Switch
-                                                    value={notificationsEnabled}
-                                                    onValueChange={handleToggleNotifications}
+                                                    value={item.switchValue ?? notificationsEnabled}
+                                                    onValueChange={item.onSwitch ?? handleToggleNotifications}
                                                     trackColor={{ false: '#E3CFC7', true: '#B85226' }}
                                                     thumbColor="#FFFFFF"
                                                     ios_backgroundColor="#E3CFC7"

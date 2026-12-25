@@ -11,6 +11,7 @@ import SectionHeader from '@/components/SectionHeader';
 import ScreenHeader from '@/components/ScreenHeader';
 import { supabase } from '@/lib/supabase';
 import { FAVORITES_KEY } from '@/lib/profileScreenData';
+import { syncWatch } from '@/lib/engagement';
 import { getDishImage } from '@/constants/Images';
 import { palette, type, fonts } from '@/constants/theme';
 import { cardCurrencyLabel } from '@/lib/money';
@@ -59,6 +60,7 @@ export default function WatchingScreen({ showBack = true }: { showBack?: boolean
         setSavedIds(next);
         setListings((l) => l.filter((x) => x.id !== id));
         await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(next)).catch(() => {});
+        syncWatch(id, false);
     };
 
     const when = (l: any) => (l.order_deadline ? new Date(l.order_deadline).getTime() : Infinity);

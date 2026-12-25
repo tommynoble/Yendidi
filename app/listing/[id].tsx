@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Pressable, ActivityIndicator, Dimensions, Share, StyleSheet, Modal, FlatList, Animated } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Pressable, ActivityIndicator, Dimensions, Share, StyleSheet, Modal, FlatList, Animated, Platform } from 'react-native';
 import { Image } from '@/components/AppImage';
 const { height } = Dimensions.get('window');
 const width = CONTENT_W;
@@ -40,10 +40,12 @@ import { getLocalUser } from '@/lib/currentUser';
 import { useAppStore } from '@/lib/store';
 import { confirmCartCurrency } from '@/lib/cartCurrency';
 import { formatMoney } from '@/lib/money';
+import { eventShareLink } from '@/lib/shareLink';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getDishImage } from '@/constants/Images';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { syncWatch } from '@/lib/engagement';
 import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps';
 import SeatStack from '@/components/SeatStack';
 import ShimmerImage from '@/components/ShimmerImage';
@@ -51,7 +53,7 @@ import { SESSION_SERVING_CAP } from '@/lib/schedule';
 import { formatPotCountdown } from '@/lib/countdown';
 import TimeLocationCards from '@/components/TimeLocationCards';
 import { palette, type, fonts, cardShadow } from '@/constants/theme';
-import { FREE_RESERVATIONS } from '@/lib/launchMode';
+import { FREE_RESERVATIONS, bookingOpenFor } from '@/lib/launchMode';
 import { tapSelect } from '@/lib/haptics';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
 import KitchenMap from '@/components/KitchenMap';
@@ -147,6 +149,7 @@ export default function ListingDetailScreen() {
                 : [...ids, id as string];
             await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(updated));
             setSaved(!isCurrentlySaved);
+            syncWatch(id as string, !isCurrentlySaved);
         } catch (_) {}
     };
 
@@ -358,10 +361,17 @@ export default function ListingDetailScreen() {
     const handleShare = async () => {
         if (!listing) return;
         try {
-            await Share.share({
-                title: `${listing.title} on YɛnDidii`,
-                message: `Join me to dine with the chef for "${listing.title}" on YɛnDidii! 🤤\n\nOpen this link to view experience:\nyendidii://listing/${listing.id}`,
-            });
+            // A web link (not yendidii://) so it is tappable in every chat app, and its page carries the event photo,
+            // date and price, which WhatsApp, iMessage and Instagram show as the link preview.
+            const link = eventShareLink(listing);
+            const host = listing.profiles?.kitchen_name || cookApp?.kitchen_name || listing.profiles?.full_name;
+            const text = `Come with me to "${(listing.title || '').trim()}"${host ? ` by ${host}` : ''} on YenDidii! 🍲`;
+            // iOS builds the rich preview from `url`; Android only sends `message`, so the link goes in the text there.
+            await Share.share(
+                Platform.OS === 'ios'
+                    ? { message: text, url: link }
+                    : { title: `${listing.title} on YenDidii`, message: `${text}\n\n${link}` },
+            );
         } catch (error) {
             console.error('Error sharing:', error);
         }
@@ -685,7 +695,7 @@ export default function ListingDetailScreen() {
                         const scheduled = !!start && !isNaN(start.getTime());
                         // Placeholder date until sessions have real dates; swap in the booking's date when it exists.
                         const hostLocation = listing.location_text || cookApp?.location || listing.profiles?.location || 'Ghana';
-                        // Nearby landmark line; placeholder until hosts add one.
+                        // Nearby landmark line: the host's own "Nearby Landmark" (Kitchen settings). No landmark means no line.
                         const landmark = (cookApp?.location_description || listing.profiles?.location_description || '').trim();
                         // Hosts often type "Located behind the bus station"; drop that lead-in so it reads "Near the bus station".
                         const SMALL_WORDS = new Set(['of', 'the', 'and', 'at', 'on', 'in', 'to', 'by', 'near', 'behind', 'opposite', 'beside', 'next', 'close', 'across', 'off', 'along']);
@@ -695,7 +705,7 @@ export default function ListingDetailScreen() {
                             .split(/\s+/)
                             .map((w: string, i: number) => (i > 0 && SMALL_WORDS.has(w.toLowerCase()) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1)))
                             .join(' ');
-                        const nearby = !canSeeLandmark && landmark ? 'Shared after booking' : landmark ? (/^(near|behind|opposite|next to|beside|close to|across|off|along|by)\b/i.test(landmarkClean) ? landmarkClean.charAt(0).toUpperCase() + landmarkClean.slice(1) : `Near ${landmarkClean}`) : 'Near Ecobank';
+                        const nearby = !canSeeLandmark && landmark ? 'Shared after booking' : landmark ? (/^(near|behind|opposite|next to|beside|close to|across|off|along|by)\b/i.test(landmarkClean) ? landmarkClean.charAt(0).toUpperCase() + landmarkClean.slice(1) : `Near ${landmarkClean}`) : '';
 
                         return (
                             <>
@@ -992,14 +1002,14 @@ export default function ListingDetailScreen() {
                                 elevation: 5
                             }}
                             onPress={handleAddToCart}
-                            disabled={!listing.available || bookingClosed || notTakingBookings || listing.portions_available === 0}
+                            disabled={!listing.available || bookingClosed || notTakingBookings || listing.portions_available === 0 || !bookingOpenFor(listing.currency)}
                             activeOpacity={0.9}
                         >
                             <Text style={{ ...type.card, fontFamily: fonts.extrabold, color: 'white' }}>
-                                {listing.cancelled_at ? 'Event cancelled' : deadlinePassed ? 'Orders Closed' : listing.is_active === false ? 'Not taking bookings' : bookingClosed ? 'Booking closed' : listing.portions_available === 0 ? 'Fully booked' : 'Reserve seats'}
+                                {listing.cancelled_at ? 'Event cancelled' : deadlinePassed ? 'Orders Closed' : !bookingOpenFor(listing.currency) ? 'Booking opens soon' : listing.is_active === false ? 'Not taking bookings' : bookingClosed ? 'Booking closed' : listing.portions_available === 0 ? 'Fully booked' : 'Reserve seats'}
                             </Text>
                             <Text style={{ ...type.micro, color: 'rgba(255,255,255,0.85)', marginTop: 2 }}>
-                                {FREE_RESERVATIONS ? 'Free during launch' : `Total ${formatMoney(currentPrice * quantity, listing.currency, 2)}`}
+                                {FREE_RESERVATIONS ? 'Free during launch' : !bookingOpenFor(listing.currency) ? 'Save it with the heart for now' : `Total ${formatMoney(currentPrice * quantity, listing.currency, 2)}`}
                             </Text>
                         </TouchableOpacity>
                     </>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, Share as RNShare } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, Share as RNShare, Alert } from 'react-native';
+import { bookingOpenFor, BOOKING_OPENS_SOON_MESSAGE } from '@/lib/launchMode';
 import { Image } from '@/components/AppImage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Share, Heart, Clock, ChevronRight, MapPin, Navigation, Star, Plus, Minus, Flame, Users, ShoppingCart } from 'lucide-react-native';
@@ -14,6 +15,7 @@ import { formatPotCountdown } from '@/lib/countdown';
 import { getDishImage } from '@/constants/Images';
 import CartToast from '@/components/CartToast';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { syncWatch } from '@/lib/engagement';
 import { CONTENT_W } from '@/lib/layout';
 
 const FAVORITES_KEY = 'yendidii_favorites';
@@ -120,6 +122,7 @@ export default function MealDetailScreen() {
                 : [...ids, id as string];
             await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(updated));
             setSaved(!isCurrentlySaved);
+            syncWatch(id as string, !isCurrentlySaved);
         } catch (_) {}
     };
 
@@ -163,6 +166,11 @@ export default function MealDetailScreen() {
 
     const handleQuickAdd = async (cookItem: any) => {
         const qty = quantities[cookItem.id] || 1;
+        // Ghana (cedi) events can't be booked until Paystack is live
+        if (!bookingOpenFor(cookItem.currency)) {
+            Alert.alert('Booking opens soon', BOOKING_OPENS_SOON_MESSAGE);
+            return;
+        }
         // A cart is paid in one currency: if it holds seats in another, ask before replacing them.
         if (!(await confirmCartCurrency(cookItem.currency))) return;
         const added = addToCart({

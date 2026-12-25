@@ -16,7 +16,6 @@ import { useNotificationFeed } from '@/lib/notificationFeed';
 import { tapSelect } from '@/lib/haptics';
 import { earliestEventAt, displayStatusFor, countdownLabel, formatEventShort } from '@/lib/booking';
 import { settleBookings } from '@/lib/completeBookings';
-import { useCurrentCity, formatLocationLabel } from '@/lib/useCurrentCity';
 import { formatDistanceToNow, format, parseISO } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -151,7 +150,6 @@ export default function HomeScreen() {
   const storeName = useAppStore(state => state.userName);
   const cartItems = useAppStore(state => state.cartItems);
   const cartCount = cartItems.reduce((sum, ci) => sum + ci.quantity, 0);
-  const { data: currentCity, isLoading: isCityLoading } = useCurrentCity(!isCookMode);
   const queryClient = useQueryClient();
   const currentUserId = useCurrentUserId();
   const { unreadCount: unreadNotifications } = useNotificationFeed();
@@ -1110,21 +1108,8 @@ export default function HomeScreen() {
 
         {/* Sticky Top Bar */}
         <View style={{ backgroundColor: palette.canvas, paddingHorizontal: 20, paddingVertical: 4, marginBottom: 2, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 10 }}>
-          {/* Brand + location */}
+          {/* Brand */}
           <View style={{ flexShrink: 1, marginRight: 12 }}>
-            <Pressable
-              onPress={() => router.push('/address')}
-              accessibilityRole="button"
-              accessibilityLabel="Change location"
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 16 }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-            >
-              <Text style={{ ...type.micro, fontSize: 10, lineHeight: 13, color: palette.muted, letterSpacing: 0.6, textTransform: 'uppercase', flexShrink: 1 }} numberOfLines={1}>
-                {/* Where they are now, else their saved address, else (while the phone is still working it out) a holding
-                    line. Never a default city: people outside Accra used to see "ACCRA, GH" first. */}
-                {currentCity || formatLocationLabel((profileData as any)?.location) || (isCityLoading ? 'Finding your area' : 'Set your location')}
-              </Text>
-            </Pressable>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
               {/* paddingRight + no shrinking: iOS clips the last glyph of a bold custom font when the text box is measured exactly */}
               <Text style={{ ...type.section, color: palette.ink, paddingRight: 4, flexShrink: 0 }} numberOfLines={1}>YenDidii</Text>

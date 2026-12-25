@@ -256,7 +256,7 @@ export default function KitchenSchedule() {
               <View style={{ flex: 1, paddingRight: 12 }}>
                 <Text style={{ ...type.card, color: palette.ink }}>Host Status · {selected.long}</Text>
                 <Text style={{ ...type.meta, color: palette.muted, marginTop: 2 }}>
-                  {!day ? 'Kitchen closed on this day' : cancelled ? 'Event cancelled, guests were told' : !listing ? 'Host day set, no event yet' : !accepting ? 'Paused, hidden from guests' : soldOut ? 'Fully booked, not taking new reservations' : sold > 0 ? `${FREE_RESERVATIONS ? 'Accepting reservations' : 'Accepting pre-orders'} · ${sold} booked` : FREE_RESERVATIONS ? 'Accepting reservations' : 'Accepting pre-orders'}
+                  {!day ? 'Kitchen closed on this day' : cancelled ? 'Event cancelled, guests were told' : !listing ? 'Host day set, no event yet' : !accepting ? 'Paused, hidden from guests' : soldOut ? 'Fully booked, not taking new reservations' : sold > 0 ? `Accepting bookings · ${sold} booked` : 'Accepting bookings'}
                 </Text>
               </View>
               {!cancelled && <Switch
@@ -308,7 +308,7 @@ export default function KitchenSchedule() {
                 {!cancelled && <View style={{ backgroundColor: palette.canvas, borderRadius: 14, padding: 14, marginTop: 16 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <Text style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.ink }}>Serving Pool (Fixed)</Text>
-                    <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent }}>{sold} / {SERVING_POOL} {FREE_RESERVATIONS ? 'Reserved' : 'Sold'}</Text>
+                    <Text style={{ ...type.meta, fontFamily: fonts.bold, color: palette.accent }}>{sold} / {SERVING_POOL} {FREE_RESERVATIONS ? 'Reserved' : 'Booked'}</Text>
                   </View>
                   <View style={{ height: 8, backgroundColor: palette.skeleton, borderRadius: 4, marginTop: 10, overflow: 'hidden' }}>
                     <View style={{ height: '100%', width: `${percent}%`, borderRadius: 4, backgroundColor: soldOut ? SOLD_OUT_GREEN : palette.accent }} />
@@ -316,7 +316,7 @@ export default function KitchenSchedule() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 }}>
                     {soldOut && <CheckCircle2 size={14} color={SOLD_OUT_GREEN} />}
                     <Text style={{ ...type.meta, color: soldOut ? SOLD_OUT_GREEN : palette.muted }}>
-                      {soldOut ? (FREE_RESERVATIONS ? 'All seats reserved' : 'Sold out completely') : FREE_RESERVATIONS ? `${remaining} ${remaining === 1 ? 'seat' : 'seats'} available` : `${remaining} portions remaining for pre-order`}
+                      {soldOut ? (FREE_RESERVATIONS ? 'All seats reserved' : 'Fully booked') : `${remaining} ${remaining === 1 ? 'seat' : 'seats'} available`}
                     </Text>
                   </View>
                 </View>}
@@ -345,7 +345,7 @@ export default function KitchenSchedule() {
                   {day ? `No event yet for ${selected.long}` : `No Event Scheduled for ${selected.long}`}
                 </Text>
                 <Text style={{ ...type.body, color: palette.muted, textAlign: 'center', marginTop: 6 }}>
-                  Create an event and pick this day as its host day {FREE_RESERVATIONS ? 'to start taking reservations.' : 'to start taking pre-orders.'}
+                  Create an event and pick this day as its host day to start taking bookings.
                 </Text>
                 <TouchableOpacity
                   onPress={goToPost}
@@ -389,7 +389,7 @@ export default function KitchenSchedule() {
                           {when} · {format(new Date(`2000-01-01T${startTime}`), 'h:mm a')}
                         </Text>
                         <Text numberOfLines={1} style={{ ...type.meta, fontFamily: fonts.semibold, color: palette.accent, marginTop: 2 }}>
-                          {l.cancelled_at ? 'Cancelled' : !isTakingBookings(l) ? 'Paused' : `${soldHere} / ${SERVING_POOL} ${FREE_RESERVATIONS ? 'reserved' : 'sold'}`}
+                          {l.cancelled_at ? 'Cancelled' : !isTakingBookings(l) ? 'Paused' : `${soldHere} / ${SERVING_POOL} ${FREE_RESERVATIONS ? 'reserved' : 'booked'}`}
                         </Text>
                       </View>
                       <ChevronRight size={18} color={palette.accent} />

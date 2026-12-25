@@ -9,7 +9,7 @@ import KitchenPotIcon from '@/components/KitchenPotIcon';
 import { supabase } from '@/lib/supabase';
 import { getLocalUser } from '@/lib/currentUser';
 import { palette, fonts } from '@/constants/theme';
-import { PLATFORM_FEE_PERCENT, MIN_PAYOUT } from '@/lib/earnings';
+import { PLATFORM_FEE_PERCENT, MIN_PAYOUT, feePercentOf, grossOfOrder, hostNetOfOrder } from '@/lib/earnings';
 import { FREE_RESERVATIONS } from '@/lib/launchMode';
 
 // The host's Earnings & Payouts page. Styled like Kitchen Settings; every figure comes from completed orders and payout requests.
@@ -46,7 +46,7 @@ export default function HostPayoutsScreen() {
     const [payoneerInput, setPayoneerInput] = useState('');
     const [editingPayoneer, setEditingPayoneer] = useState(false);
     const [savingPayoneer, setSavingPayoneer] = useState(false);
-    const [completed, setCompleted] = useState<{ total: number; created_at: string }[]>([]);
+    const [completed, setCompleted] = useState<{ total: number; net: number; fee: number; created_at: string }[]>([]);
     const [period, setPeriod] = useState<'month' | 'all'>('month');
     const [availableBalance, setAvailableBalance] = useState(0);
     const [payouts, setPayouts] = useState<any[]>([]);
@@ -63,23 +63,26 @@ export default function HostPayoutsScreen() {
             // discount_amount needs the server-priced-checkout database update; fall back to the old columns until it has been run.
             // Free launch seats take no money, so they never count as earnings.
             const completedQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed').or('payment_method.is.null,payment_method.neq.free');
-            const [{ data: profile }, withDiscount, { data: payoutRows }] = await Promise.all([
+            // platform_fee_percent needs the per-booking-fee database update; without it every booking counts at the current rate.
+            const [{ data: profile }, withFee, { data: payoutRows }] = await Promise.all([
                 supabase.from('profiles').select('payoneer_email, kitchen_name, full_name, country_code').eq('id', user.id).single(),
-                completedQuery('id, total, discount_amount, payout_id, created_at'),
+                completedQuery('id, total, discount_amount, platform_fee_percent, payout_id, created_at'),
                 supabase.from('payouts').select('*').eq('cook_id', user.id).order('requested_at', { ascending: false }),
             ]);
-            const completedOrders: any[] | null = withDiscount.error ? (await completedQuery('id, total, payout_id, created_at')).data as any[] | null : withDiscount.data as any[] | null;
+            let completedRes: any = withFee;
+            if (completedRes.error) completedRes = await completedQuery('id, total, discount_amount, payout_id, created_at');
+            if (completedRes.error) completedRes = await completedQuery('id, total, payout_id, created_at');
+            const completedOrders: any[] | null = completedRes.data as any[] | null;
 
             setPayoneerEmail(profile?.payoneer_email || null);
             setKitchenName(profile?.kitchen_name || profile?.full_name || '');
             setOwnCurrency(currencyForCountry((profile as any)?.country_code));
 
             const orders = completedOrders || [];
-            const keep = 1 - PLATFORM_FEE_PERCENT / 100;
-            // Promo discounts are platform-funded, so a host's sales count at the full price (total + discount).
-            const fullPrice = (o: any) => (o.total || 0) + (o.discount_amount || 0);
-            setCompleted(orders.map((o: any) => ({ total: fullPrice(o), created_at: o.created_at })));
-            setAvailableBalance(orders.filter((o: any) => !o.payout_id).reduce((sum: number, o: any) => sum + fullPrice(o) * keep, 0));
+            // Promo discounts are platform-funded, so a host's sales count at the full price (total + discount),
+            // and each booking keeps the fee it was made at.
+            setCompleted(orders.map((o: any) => ({ total: grossOfOrder(o), net: hostNetOfOrder(o), fee: feePercentOf(o), created_at: o.created_at })));
+            setAvailableBalance(orders.filter((o: any) => !o.payout_id).reduce((sum: number, o: any) => sum + hostNetOfOrder(o), 0));
             setPayouts(payoutRows || []);
 
             // Needs the payout-schedule database update; until it has been run the default (on request) stays selected.
@@ -132,30 +135,11 @@ export default function HostPayoutsScreen() {
         if (availableBalance < MIN_PAYOUT) return;
         setRequestingPayout(true);
         try {
-            const user = await getLocalUser();
-            if (!user) throw new Error('Not signed in');
-
-            const unpaidQuery = (columns: string) => supabase.from('orders').select(columns).eq('cook_id', user.id).eq('status', 'Completed').is('payout_id', null).or('payment_method.is.null,payment_method.neq.free');
-            let unpaidRes: any = await unpaidQuery('id, total, discount_amount');
-            if (unpaidRes.error) unpaidRes = await unpaidQuery('id, total');
-            if (unpaidRes.error) throw unpaidRes.error;
-            const unpaidOrders: any[] = unpaidRes.data || [];
-            if (unpaidOrders.length === 0) return;
-
-            const amount = unpaidOrders.reduce((sum, o: any) => sum + (o.total || 0) + (o.discount_amount || 0), 0) * (1 - PLATFORM_FEE_PERCENT / 100);
-
-            const { data: payout, error: payoutError } = await supabase
-                .from('payouts')
-                .insert({ cook_id: user.id, amount, platform_fee_percent: PLATFORM_FEE_PERCENT, status: 'pending' })
-                .select()
-                .single();
+            // The server works out the amount from the host's unpaid completed bookings, each at its own fee,
+            // and marks them as paid out in the same step, so the amount can't be changed from the app.
+            const { data: payout, error: payoutError } = await supabase.rpc('request_payout');
             if (payoutError) throw payoutError;
-
-            const { error: linkError } = await supabase
-                .from('orders')
-                .update({ payout_id: payout.id })
-                .in('id', unpaidOrders.map((o: any) => o.id));
-            if (linkError) throw linkError;
+            const amount = Number((payout as any)?.amount || 0);
 
             Alert.alert('Payout Requested', `${money(amount)} will be sent to ${payoneerEmail} via Payoneer. This usually takes a few business days.`);
             load();
@@ -174,9 +158,18 @@ export default function HostPayoutsScreen() {
         return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
     });
     const grossSales = inPeriod.reduce((sum, o) => sum + o.total, 0);
-    const fee = grossSales * (PLATFORM_FEE_PERCENT / 100);
-    const takeHome = grossSales - fee;
-    const lifetimeTakeHome = completed.reduce((sum, o) => sum + o.total, 0) * (1 - PLATFORM_FEE_PERCENT / 100);
+    const takeHome = inPeriod.reduce((sum, o) => sum + o.net, 0);
+    const fee = grossSales - takeHome;
+    const lifetimeTakeHome = completed.reduce((sum, o) => sum + o.net, 0);
+    // "20%", or "10–20%" when the period mixes bookings made before and after the fee change
+    const rateLabel = (list: typeof completed) => {
+        const rates = [...new Set(list.map(o => o.fee))].sort((a, b) => a - b);
+        if (rates.length === 0) return `${PLATFORM_FEE_PERCENT}%`;
+        return rates.length === 1 ? `${rates[0]}%` : `${rates[0]}–${rates[rates.length - 1]}%`;
+    };
+    const periodRate = rateLabel(inPeriod);
+    // The bar's split: the real share for the period, or the current rate when there is nothing yet
+    const feeShare = grossSales > 0 ? Math.round((fee / grossSales) * 100) : PLATFORM_FEE_PERCENT;
     const periodName = period === 'month' ? monthLabel : 'All time';
 
     // The system share sheet takes plain text, so the statement is shared as a text summary (save it to Notes or Files, or send it by email).
@@ -186,7 +179,7 @@ export default function HostPayoutsScreen() {
             `Period: ${periodName}`,
             '',
             `Gross sales: ${money(grossSales)}`,
-            `Platform service fee (${PLATFORM_FEE_PERCENT}%): -${money(fee)}`,
+            `Platform service fee (${periodRate}): -${money(fee)}`,
             `Your take-home: ${money(takeHome)}`,
             '',
             payouts.length ? 'Payout requests:' : 'No payout requests yet.',
@@ -288,7 +281,7 @@ export default function HostPayoutsScreen() {
                                                 <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: palette.muted }}>Lifetime earned</Text>
                                                 <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: palette.ink }}>{money(lifetimeTakeHome)}</Text>
                                             </View>
-                                            <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: palette.muted }}>after {PLATFORM_FEE_PERCENT}% fee</Text>
+                                            <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: palette.muted }}>after {rateLabel(completed)} fee</Text>
                                         </View>
                                     </View>
                                 </View>
@@ -412,16 +405,17 @@ export default function HostPayoutsScreen() {
                                     </View>
 
                                     <View style={{ height: 10, borderRadius: 5, backgroundColor: '#DDC1B6', overflow: 'hidden', flexDirection: 'row', marginTop: 14 }}>
-                                        <View style={{ flex: 100 - PLATFORM_FEE_PERCENT, backgroundColor: '#9C3F12' }} />
+                                        <View style={{ flex: 100 - feeShare, backgroundColor: '#9C3F12' }} />
+                                        <View style={{ flex: feeShare }} />
                                     </View>
                                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#9C3F12' }} />
-                                            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.bodyText }}>{100 - PLATFORM_FEE_PERCENT}% Net take-home</Text>
+                                            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.bodyText }}>{100 - feeShare}% Net take-home</Text>
                                         </View>
                                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                             <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#DDC1B6' }} />
-                                            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.bodyText }}>{PLATFORM_FEE_PERCENT}% Platform operations</Text>
+                                            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: palette.bodyText }}>{feeShare}% Platform operations</Text>
                                         </View>
                                     </View>
 
@@ -432,7 +426,7 @@ export default function HostPayoutsScreen() {
                                         </View>
                                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                                                <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: palette.bodyText }}>Platform service fee ({PLATFORM_FEE_PERCENT}%)</Text>
+                                                <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: palette.bodyText }}>Platform service fee ({periodRate})</Text>
                                                 <Info size={13} color={iconMuted} />
                                             </View>
                                             <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#C62828' }}>-{money(fee)}</Text>

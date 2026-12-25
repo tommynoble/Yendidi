@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YenDidii reminder emails (draft)</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Preview page only (the labels around the emails). Each email below uses inline styles and tables, the way email
+     clients need them, so the same markup can go into the sending function. */
+  body { margin: 0; background: #EFE7E3; font-family: 'Plus Jakarta Sans', Helvetica, Arial, sans-serif; color: #3D251E; }
+  .wrap { display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; padding: 32px 16px 64px; }
+  .col { width: 100%; max-width: 600px; }
+  .label { font-size: 12px; font-weight: 800; letter-spacing: 1.2px; color: #7A5C53; margin: 0 0 6px; }
+  .subject { font-size: 15px; font-weight: 700; margin: 0 0 2px; }
+  .preheader { font-size: 13px; color: #7A5C53; margin: 0 0 14px; }
+  h1.page { text-align: center; font-size: 22px; margin: 28px 0 0; }
+  p.lede { text-align: center; color: #7A5C53; margin: 6px 0 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1 class="page">Reminder emails: draft</h1>
+<p class="lede">Sent 24 hours before the event, alongside the push notification. Sample data from a real event.</p>
+
+<div class="wrap">
+
+  <!-- ===================== GUEST: 24 HOURS BEFORE ===================== -->
+  <div class="col">
+    <p class="label">TO THE GUEST · 24 HOURS BEFORE</p>
+    <p class="subject">Subject: Tomorrow at 3:00 PM: Chop, Play &amp; Vibe</p>
+    <p class="preheader">Preview line: Your seats with Naana's Bites are confirmed. Here's everything you need.</p>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8E4DD;border-radius:24px;">
+      <tr><td align="center" style="padding:28px 20px 8px;">
+        <img src="https://yendidii.com/assets/logo.png" width="52" height="52" alt="YenDidii" style="display:block;border-radius:14px;">
+      </td></tr>
+      <tr><td style="padding:12px 16px 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFAF8;border-radius:20px;overflow:hidden;box-shadow:0 3px 10px rgba(45,36,30,0.08);">
+          <tr><td>
+            <img src="https://cspyaqpjlvwlrtwtlpmm.supabase.co/storage/v1/object/public/listing-images/b8149f2b-3e7f-4402-8a5c-965e33fbf792/1797521688165_0.jpg" width="568" alt="" style="display:block;width:100%;height:230px;object-fit:cover;">
+          </td></tr>
+          <tr><td style="padding:24px 24px 6px;font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+            <p style="margin:0;font-size:12px;font-weight:800;letter-spacing:1.4px;color:#C25327;">TOMORROW · 3:00 PM</p>
+            <h1 style="margin:6px 0 4px;font-size:26px;line-height:32px;font-weight:800;color:#3D251E;">Chop, Play &amp; Vibe</h1>
+            <p style="margin:0;font-size:15px;color:#5A4038;">Hosted by <strong>Naana's Bites</strong></p>
+          </td></tr>
+
+          <!-- the details -->
+          <tr><td style="padding:16px 24px 4px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FBF5F2;border-radius:16px;font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+              <tr><td style="padding:14px 16px;border-bottom:1px solid rgba(194,83,39,0.15);">
+                <p style="margin:0;font-size:11px;font-weight:800;letter-spacing:1px;color:#7A5C53;">WHEN</p>
+                <p style="margin:2px 0 0;font-size:15px;font-weight:700;color:#3D251E;">Sunday 27 December, 3:00 PM</p>
+              </td></tr>
+              <tr><td style="padding:14px 16px;border-bottom:1px solid rgba(194,83,39,0.15);">
+                <p style="margin:0;font-size:11px;font-weight:800;letter-spacing:1px;color:#7A5C53;">WHERE</p>
+                <p style="margin:2px 0 0;font-size:15px;font-weight:700;color:#3D251E;">12 Example Street, Ashton Heights</p>
+                <p style="margin:1px 0 0;font-size:13px;color:#5A4038;">Arlington, VA 22201</p>
+              </td></tr>
+              <tr><td style="padding:14px 16px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                  <td>
+                    <p style="margin:0;font-size:11px;font-weight:800;letter-spacing:1px;color:#7A5C53;">SEATS</p>
+                    <p style="margin:2px 0 0;font-size:15px;font-weight:700;color:#3D251E;">2 seats</p>
+                  </td>
+                  <td align="right">
+                    <p style="margin:0;font-size:11px;font-weight:800;letter-spacing:1px;color:#7A5C53;">YOUR PASS</p>
+                    <p style="margin:2px 0 0;font-size:15px;font-weight:800;letter-spacing:1px;color:#C25327;">YD-4F7K</p>
+                  </td>
+                </tr></table>
+              </td></tr>
+            </table>
+          </td></tr>
+
+          <!-- buttons -->
+          <tr><td style="padding:20px 24px 4px;font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+            <a href="#" style="display:block;background:#C25327;color:#FFFFFF;text-decoration:none;text-align:center;font-weight:700;font-size:15px;padding:15px 20px;border-radius:9999px;">View my booking</a>
+            <a href="#" style="display:block;margin-top:10px;background:#FDFAF8;color:#C25327;text-decoration:none;text-align:center;font-weight:700;font-size:15px;padding:13px 20px;border-radius:9999px;border:2px solid #C25327;">Get directions</a>
+          </td></tr>
+
+          <!-- good to know -->
+          <tr><td style="padding:20px 24px 26px;font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+            <p style="margin:0 0 8px;font-size:15px;font-weight:800;color:#3D251E;">Good to know</p>
+            <p style="margin:0 0 6px;font-size:14px;line-height:21px;color:#5A4038;">• Show your pass at the door. It's also in the app under Seats.</p>
+            <p style="margin:0 0 6px;font-size:14px;line-height:21px;color:#5A4038;">• Running late or have a food allergy? Message Naana's Bites in the app.</p>
+            <p style="margin:0;font-size:14px;line-height:21px;color:#5A4038;">• Plans changed? Cancel in the app so someone else can take your seat.</p>
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td align="center" style="padding:0 28px 28px;font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+        <p style="margin:0;font-size:12px;line-height:18px;color:#7A5C53;">You're getting this because you booked a seat on YenDidii.<br>
+        <a href="#" style="color:#7A5C53;">Turn off reminder emails</a> · <a href="mailto:hello@yendidii.com" style="color:#7A5C53;">hello@yendidii.com</a></p>
+      </td></tr>
+    </table>
+  </div>
+
+  <!-- ===================== HOST: 24 HOURS BEFORE ===================== -->
+  <div class="col">
+    <p class="label">TO THE HOST · 24 HOURS BEFORE</p>
+    <p class="subject">Subject: Tomorrow at 3:00 PM: 6 guests for Chop, Play &amp; Vibe</p>
+    <p class="preheader">Preview line: Your guest list, their notes, and what you'll earn.</p>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8E4DD;border-radius:24px;">
+      <tr><td align="center" style="padding:28px 20px 8px;">
+        <img src="https://yendidii.com/assets/logo.png" width="52" height="52" alt="YenDidii" style="display:block;border-radius:14px;">
+      </td></tr>
+      <tr><td style="padding:12px 16px 24px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FDFAF8;border-radius:20px;overflow:hidden;box-shadow:0 3px 10px rgba(45,36,30,0.08);font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+          <tr><td style="padding:26px 24px 6px;">
+            <p style="margin:0;font-size:12px;font-weight:800;letter-spacing:1.4px;color:#C25327;">TOMORROW · 3:00 PM</p>
+            <h1 style="margin:6px 0 4px;font-size:26px;line-height:32px;font-weight:800;color:#3D251E;">6 guests are coming</h1>
+            <p style="margin:0;font-size:15px;color:#5A4038;">Chop, Play &amp; Vibe · Sunday 27 December</p>
+          </td></tr>
+
+          <!-- earnings -->
+          <tr><td style="padding:16px 24px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#C25327;border-radius:16px;">
+              <tr><td style="padding:16px 18px;">
+                <p style="margin:0;font-size:11px;font-weight:800;letter-spacing:1px;color:#F8E4DD;">YOU'LL EARN</p>
+                <p style="margin:2px 0 0;font-size:24px;font-weight:800;color:#FFFFFF;">$243.00</p>
+                <p style="margin:2px 0 0;font-size:12px;color:#F8E4DD;">6 seats at $45, after the 10% platform fee. Paid out after the event.</p>
+              </td></tr>
+            </table>
+          </td></tr>
+
+          <!-- guest list -->
+          <tr><td style="padding:20px 24px 4px;">
+            <p style="margin:0 0 8px;font-size:15px;font-weight:800;color:#3D251E;">Guest list</p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FBF5F2;border-radius:16px;">
+              <tr><td style="padding:13px 16px;border-bottom:1px solid rgba(194,83,39,0.15);">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                  <td style="font-size:15px;font-weight:700;color:#3D251E;">Ama O.</td>
+                  <td align="right" style="font-size:13px;font-weight:700;color:#5A4038;">2 seats</td>
+                </tr></table>
+                <p style="margin:6px 0 0;"><span style="display:inline-block;background:#FDECE6;color:#B3261E;font-size:12px;font-weight:700;padding:4px 10px;border-radius:9999px;">Allergy: peanuts</span></p>
+              </td></tr>
+              <tr><td style="padding:13px 16px;border-bottom:1px solid rgba(194,83,39,0.15);">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                  <td style="font-size:15px;font-weight:700;color:#3D251E;">Jess M.</td>
+                  <td align="right" style="font-size:13px;font-weight:700;color:#5A4038;">3 seats</td>
+                </tr></table>
+                <p style="margin:6px 0 0;font-size:13px;color:#5A4038;">"One of us is vegetarian. Can't wait!"</p>
+              </td></tr>
+              <tr><td style="padding:13px 16px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                  <td style="font-size:15px;font-weight:700;color:#3D251E;">Kwame A.</td>
+                  <td align="right" style="font-size:13px;font-weight:700;color:#5A4038;">1 seat</td>
+                </tr></table>
+              </td></tr>
+            </table>
+          </td></tr>
+
+          <!-- button -->
+          <tr><td style="padding:20px 24px 4px;">
+            <a href="#" style="display:block;background:#C25327;color:#FFFFFF;text-decoration:none;text-align:center;font-weight:700;font-size:15px;padding:15px 20px;border-radius:9999px;">Open Bookings</a>
+          </td></tr>
+
+          <!-- tips -->
+          <tr><td style="padding:20px 24px 26px;">
+            <p style="margin:0 0 8px;font-size:15px;font-weight:800;color:#3D251E;">Before tomorrow</p>
+            <p style="margin:0 0 6px;font-size:14px;line-height:21px;color:#5A4038;">• Shop and prep tonight, so the day is just cooking and welcoming.</p>
+            <p style="margin:0 0 6px;font-size:14px;line-height:21px;color:#5A4038;">• Something changed? Message your guests from Bookings.</p>
+            <p style="margin:0;font-size:14px;line-height:21px;color:#5A4038;">• Each guest has a pass code. Check it at the door.</p>
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td align="center" style="padding:0 28px 28px;font-family:'Plus Jakarta Sans',Helvetica,Arial,sans-serif;">
+        <p style="margin:0;font-size:12px;line-height:18px;color:#7A5C53;">You're getting this because you're hosting on YenDidii.<br>
+        <a href="#" style="color:#7A5C53;">Turn off reminder emails</a> · <a href="mailto:hello@yendidii.com" style="color:#7A5C53;">hello@yendidii.com</a></p>
+      </td></tr>
+    </table>
+  </div>
+
+</div>
+</body>
+</html>

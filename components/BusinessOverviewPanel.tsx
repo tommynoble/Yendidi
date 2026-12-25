@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { format, startOfMonth, subDays } from 'date-fns';
 import { supabase } from '@/lib/supabase';
 import { palette, type, fonts } from '@/constants/theme';
-import { hostNetOf, PLATFORM_FEE_PERCENT } from '@/lib/earnings';
+import { hostNetOfOrder, feePercentOf } from '@/lib/earnings';
 import { formatMoney, formatTotals, splitOwnCurrency, sumByCurrency } from '@/lib/money';
 import { currencyForCountry } from '@/lib/countries';
 import SectionHeader from '@/components/SectionHeader';
@@ -38,8 +38,10 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
         .eq('cook_id', userId)
         .order('created_at', { ascending: false });
       const orderColumns = 'id, total, currency, status, payment_status, payout_id, created_at, profiles:user_id (full_name), order_items (quantity, listings (title))';
-      // discount_amount needs the server-priced-checkout database update; fall back to the old columns until it has been run.
-      let ordersRes: any = await ordersQuery(`${orderColumns}, discount_amount`);
+      // platform_fee_percent needs the per-booking-fee database update, discount_amount the server-priced-checkout one;
+      // fall back to the older columns until they have been run.
+      let ordersRes: any = await ordersQuery(`${orderColumns}, discount_amount, platform_fee_percent`);
+      if (ordersRes.error) ordersRes = await ordersQuery(`${orderColumns}, discount_amount`);
       if (ordersRes.error) ordersRes = await ordersQuery(orderColumns);
       const [listingsRes, meRes] = await Promise.all([
         supabase
@@ -73,7 +75,9 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
     const priceCounts = sumByCurrency(liveEvents, () => 1, l => l.currency);
     const avgPrice: Record<string, number> = {};
     Object.keys(priceSums).forEach(code => { avgPrice[code] = priceSums[code] / priceCounts[code]; });
-    const netOf = (o: any) => hostNetOf(Number(o.total || 0), Number(o.discount_amount || 0));
+    // Each booking keeps the fee it was made at
+    const netOf = hostNetOfOrder;
+    const rates = [...new Set(inPeriod.map(feePercentOf))];
 
     return {
       // Money is kept per currency throughout: cedis and pounds are never added together.
@@ -84,6 +88,8 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
       orderCount: inPeriod.length,
       liveEvents: liveEvents.length,
       avgPrice,
+      // "the 20% platform fee" when every booking shown has the same rate, otherwise just "the platform fee"
+      feeName: rates.length === 1 ? `the ${rates[0]}% platform fee` : 'the platform fee',
       recent: inPeriod.slice(0, 5).map(o => {
         const profile = Array.isArray(o.profiles) ? o.profiles[0] : o.profiles;
         const first = (o.order_items || [])[0];
@@ -144,7 +150,7 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
             <Text style={{ ...type.micro, color: palette.accent, letterSpacing: 1 }}>NET EARNINGS · {period.toUpperCase()}</Text>
             <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: fonts.bold, fontSize: 32, lineHeight: 40, color: palette.ink, marginTop: 4 }}>{net.main}</Text>
             {!!net.others && <Text numberOfLines={1} adjustsFontSizeToFit style={{ ...type.body, fontFamily: fonts.semibold, color: palette.muted, marginBottom: 4 }}>{net.others}</Text>}
-            <Text style={{ ...type.meta, color: palette.inkSoft }}>After the {PLATFORM_FEE_PERCENT}% platform fee, completed orders only</Text>
+            <Text style={{ ...type.meta, color: palette.inkSoft }}>After {stats.feeName}, completed orders only</Text>
 
             <View style={{ height: 1, backgroundColor: 'rgba(194, 83, 39,0.25)', marginVertical: 14 }} />
 
@@ -194,7 +200,7 @@ export default function BusinessOverviewPanel({ userId }: { userId: string }) {
           </View>
 
           {/* Latest bookings */}
-          <SectionHeader title="Recent Bookings" subtitle={`Your share after the ${PLATFORM_FEE_PERCENT}% platform fee`} inset={false} extraBottom={4} />
+          <SectionHeader title="Recent Bookings" subtitle={`Your share after ${stats.feeName}`} inset={false} extraBottom={4} />
           {stats.recent.length === 0 ? (
             <View style={{ backgroundColor: palette.surface, borderRadius: 16, padding: 22, alignItems: 'center', borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(194, 83, 39,0.5)' }}>
               <Text style={{ ...type.body, color: palette.muted, textAlign: 'center' }}>No paid bookings in this period yet.</Text>

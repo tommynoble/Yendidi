@@ -1,0 +1,87 @@
+{
+  "version": "5",
+  "specifiers": {
+    "jsr:@std/assert@1": "1.0.19",
+    "jsr:@std/internal@^1.0.12": "1.0.14"
+  },
+  "jsr": {
+    "@std/assert@1.0.19": {
+      "integrity": "eaada96ee120cb980bc47e040f82814d786fe8162ecc53c91d8df60b8755991e",
+      "dependencies": [
+        "jsr:@std/internal"
+      ]
+    },
+    "@std/internal@1.0.14": {
+      "integrity": "291516b3d4c35024d6ffbc0a9df5bf4c64116e05b50012cf846710152d2ffdf7"
+    }
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@babel/runtime@^7.28.6",
+        "npm:@expo-google-fonts/dm-serif-display@~0.4.2",
+        "npm:@expo-google-fonts/inter@~0.4.2",
+        "npm:@expo-google-fonts/plus-jakarta-sans@~0.4.2",
+        "npm:@expo/vector-icons@^15.0.3",
+        "npm:@react-native-async-storage/async-storage@^2.2.0",
+        "npm:@react-native-community/datetimepicker@8.4.4",
+        "npm:@react-navigation/native@^7.1.8",
+        "npm:@sentry/react-native@7.2",
+        "npm:@supabase/supabase-js@^2.93.1",
+        "npm:@tanstack/react-query@^5.90.20",
+        "npm:@types/react@19.1",
+        "npm:babel-preset-expo@~54.0.10",
+        "npm:base64-arraybuffer@^1.0.2",
+        "npm:clsx@^2.1.1",
+        "npm:date-fns@^4.1.0",
+        "npm:expo-apple-authentication@~8.0.8",
+        "npm:expo-camera@~17.0.10",
+        "npm:expo-clipboard@~8.0.8",
+        "npm:expo-constants@~18.0.13",
+        "npm:expo-dev-client@~6.0.21",
+        "npm:expo-device@~8.0.10",
+        "npm:expo-font@~14.0.12",
+        "npm:expo-haptics@~15.0.8",
+        "npm:expo-image-manipulator@~14.0.8",
+        "npm:expo-image-picker@~17.0.11",
+        "npm:expo-image@~3.0.11",
+        "npm:expo-linear-gradient@~15.0.8",
+        "npm:expo-linking@~8.0.12",
+        "npm:expo-location@~19.0.8",
+        "npm:expo-notifications@~0.32.17",
+        "npm:expo-print@~15.0.8",
+        "npm:expo-router@~6.0.24",
+        "npm:expo-sharing@~14.0.8",
+        "npm:expo-splash-screen@~31.0.13",
+        "npm:expo-status-bar@~3.0.9",
+        "npm:expo-updates@~29.0.20",
+        "npm:expo-video@~3.0.16",
+        "npm:expo-web-browser@~15.0.11",
+        "npm:expo@~54.0.35",
+        "npm:jpeg-js@0.4.4",
+        "npm:jsqr@1.4.0",
+        "npm:lucide-react-native@0.563",
+        "npm:nativewind@^4.2.1",
+        "npm:qrcode-generator@2.0.4",
+        "npm:react-dom@19.1.0",
+        "npm:react-native-maps@1.20.1",
+        "npm:react-native-paystack-webview@^5.1.0",
+        "npm:react-native-reanimated@~4.1.1",
+        "npm:react-native-safe-area-context@5.6",
+        "npm:react-native-screens@4.16",
+        "npm:react-native-svg@15.12.1",
+        "npm:react-native-url-polyfill@3",
+        "npm:react-native-web@0.21",
+        "npm:react-native-webview@13.15.0",
+        "npm:react-native-worklets@0.5.1",
+        "npm:react-native@0.81.5",
+        "npm:react-test-renderer@19.1.0",
+        "npm:react@19.1.0",
+        "npm:tailwind-merge@^3.4.0",
+        "npm:tailwindcss@^3.4.19",
+        "npm:typescript@~5.9.2",
+        "npm:zustand@^5.0.10"
+      ]
+    }
+  }
+}
