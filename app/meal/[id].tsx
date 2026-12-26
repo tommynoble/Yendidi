@@ -17,6 +17,7 @@ import CartToast from '@/components/CartToast';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { syncWatch } from '@/lib/engagement';
 import { CONTENT_W } from '@/lib/layout';
+import { showSeatsLeft } from '@/lib/seatsShown';
 
 const FAVORITES_KEY = 'yendidii_favorites';
 
@@ -387,14 +388,14 @@ export default function MealDetailScreen() {
                                     </View>
 
                                     {cookItem.order_deadline && (() => {
-                                        const booked = potOrderCounts[cookItem.id] || 0;
-                                        const totalSeats = (cookItem.portions_available || 0) + booked;
+                                        // Never the total ("3 of 20"); seats left only once 5 or fewer remain (lib/seatsShown)
+                                        const left = cookItem.portions_available || 0;
                                         return (
                                             <View className="bg-clay-primary/5 rounded-2xl p-3 mb-3 flex-row items-center gap-2">
                                                 <Flame size={14} color="#D65A31" />
                                                 <Text className="text-xs text-text-main font-sans flex-1">
                                                     <Text className="font-bold">{formatPotCountdown(cookItem.order_deadline)}</Text>
-                                                    {` · ${cookItem.portions_available} of ${totalSeats} seats remaining`}
+                                                    {showSeatsLeft(left) ? ` · ${left} seat${left === 1 ? '' : 's'} left` : ''}
                                                 </Text>
                                             </View>
                                         );

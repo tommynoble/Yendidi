@@ -47,9 +47,7 @@ import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { syncWatch } from '@/lib/engagement';
 import MapView, { Marker, PROVIDER_DEFAULT } from 'react-native-maps';
-import SeatStack from '@/components/SeatStack';
 import ShimmerImage from '@/components/ShimmerImage';
-import { SESSION_SERVING_CAP } from '@/lib/schedule';
 import { formatPotCountdown } from '@/lib/countdown';
 import TimeLocationCards from '@/components/TimeLocationCards';
 import { palette, type, fonts, cardShadow } from '@/constants/theme';
@@ -61,8 +59,6 @@ import { bookingClosesAt } from '@/lib/eventTiming';
 import { REQUIRE_ID_TO_BOOK, canBook, idVerificationHref, setAfterIdGate } from '@/lib/idVerification';
 import SectionHeader from '@/components/SectionHeader';
 import CourseList, { Course } from '@/components/CourseList';
-import TableGuests from '@/components/TableGuests';
-import { useListingGuests } from '@/lib/useListingGuests';
 import GatheringNotes from '@/components/GatheringNotes';
 import { servingStyleOf } from '@/constants/servingStyles';
 import ReportSheet from '@/components/ReportSheet';
@@ -92,7 +88,6 @@ export default function ListingDetailScreen() {
     const { id } = useLocalSearchParams();
     const router = useRouter();
     const insets = useSafeAreaInsets();
-    const confirmedGuests = useListingGuests(Array.isArray(id) ? id[0] : (id as string | undefined));
     // The top bar fades in once the hero photo has scrolled away, so content never runs under the status bar and the floating buttons.
     // Photo slider height. iPad's screen is much wider, so a taller slider keeps the photos from being cropped into a thin strip.
     const HERO_HEIGHT = IS_TABLET ? 520 : 400;
@@ -786,45 +781,6 @@ export default function ListingDetailScreen() {
                                 />
                                 <View style={{ marginBottom: 20 }}>
                                     <CourseList courses={courses} />
-                                </View>
-                            </>
-                        );
-                    })()}
-
-                    {/* Thin Divider */}
-                    <View style={{ height: 1, backgroundColor: 'rgba(86,66,59,0.15)', marginBottom: 12 }} />
-
-                    {/* Who's at the table: the guests whose booking the host has confirmed */}
-                    {(() => {
-                        const totalSeats = SESSION_SERVING_CAP;
-                        const spacesWaiting = Math.max(0, listing.portions_available ?? totalSeats);
-                        const seatsClaimed = Math.max(0, totalSeats - spacesWaiting);
-                        return (
-                            <>
-                                <SectionHeader
-                                    inset={false}
-                                    title="Who's at the Table"
-                                    subtitle={`${seatsClaimed} seat${seatsClaimed === 1 ? '' : 's'} claimed • ${spacesWaiting} space${spacesWaiting === 1 ? '' : 's'} waiting`}
-                                    extraBottom={12}
-                                />
-                                <View style={{ marginBottom: 20 }}>
-                                    {confirmedGuests.length > 0 ? (
-                                        <TableGuests
-                                            showHeader={false}
-                                            seatsClaimed={seatsClaimed}
-                                            spacesWaiting={spacesWaiting}
-                                            awaitingSeats={Math.max(0, seatsClaimed - confirmedGuests.reduce((n, g) => n + g.seats, 0))}
-                                            guests={confirmedGuests.slice(0, 5).map((g) => ({ name: g.name, avatarUrl: g.avatarUrl, role: `${g.seats} seat${g.seats === 1 ? '' : 's'}` }))}
-                                        />
-                                    ) : (
-                                        <View style={{ ...cardShadow, backgroundColor: '#FDFAF8', borderRadius: 16, padding: 16 }}>
-                                            <Text style={{ ...type.body, fontFamily: fonts.medium, color: palette.bodyText, lineHeight: 21 }}>
-                                                {seatsClaimed > 0
-                                                    ? 'Guests appear here once the host has confirmed their booking.'
-                                                    : 'No one has booked yet. Be the first to claim a seat.'}
-                                            </Text>
-                                        </View>
-                                    )}
                                 </View>
                             </>
                         );

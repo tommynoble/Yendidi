@@ -1,23 +1,22 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Pressable, Dimensions, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Calendar as CalendarIcon, MapPin, Plus } from 'lucide-react-native';
+import { Calendar as CalendarIcon, MapPin } from 'lucide-react-native';
 import { format } from 'date-fns';
 import { getDishImage } from '@/constants/Images';
-import { formatPotCountdownShort, isPotCountdownActive } from '@/lib/countdown';
+import { isPotCountdownActive } from '@/lib/countdown';
 import { palette, type, fonts } from '@/constants/theme';
 import { cardCurrencyLabel } from '@/lib/money';
 import { SESSION_SERVING_CAP } from '@/lib/schedule';
 import HeartButton from '@/components/HeartButton';
 import LandscapePhoto from '@/components/LandscapePhoto';
-import SeatStack from '@/components/SeatStack';
-import { useListingGuests } from '@/lib/useListingGuests';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import { CONTENT_W, IS_TABLET } from '@/lib/layout';
 import { isBookingClosed } from '@/lib/eventTiming';
 import StoolIcon from '@/components/StoolIcon';
 import PulseBadge from '@/components/PulseBadge';
 import { tidyTitle } from '@/lib/tidyTitle';
+import { showSeatsLeft, urgencyBadge } from '@/lib/seatsShown';
 
 const width = CONTENT_W;
 // On an iPad the big cards sit two to a row (the Home list wraps them), so each is half the screen.
@@ -51,7 +50,6 @@ type Props = {
 
 // STYLE 2 — the readability layout: big landscape photo, title and date left with the price right, then a "Book a Seat" button, then the guest chips, seats-left pill and a "View Details" link.
 export default function EventCardStyle2({ item, saved, onToggleSaved, animatingLike = false, onPress, marginBottom = 36 }: Props) {
-    const guests = useListingGuests(item.id);
     const { height: screenHeight } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const photoHeight = cardPhotoHeight(screenHeight, insets.top, insets.bottom);
@@ -80,7 +78,7 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     <AnimatedHeartOverlay visible={animatingLike} />
                 {!!item.order_deadline && isPotCountdownActive(item.order_deadline) && (
                     <PulseBadge active={new Date(item.order_deadline).getTime() - Date.now() < 7 * 86400000 /* "6d left" or less, not "14d left" */} style={{ position: 'absolute', top: 12, left: 12, backgroundColor: palette.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' }}>
-                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, color: 'white' }}>{formatPotCountdownShort(item.order_deadline)}</Text>
+                        <Text style={{ fontFamily: fonts.extrabold, fontSize: 12, color: 'white' }}>{urgencyBadge(item.order_deadline, item.portions_available)}</Text>
                     </PulseBadge>
                 )}
                   </LandscapePhoto>
@@ -132,39 +130,18 @@ export default function EventCardStyle2({ item, saved, onToggleSaved, animatingL
                     </View>
                   )}
 
-                  {/* Who is coming (left, the people icon instead of faces) and how many seats are left (right) */}
+                  {/* Seats left: only when the table is full or 5 or fewer seats remain (lib/seatsShown). No guest faces or
+                      "guests going" on cards: a small number puts people off. */}
                   {(() => {
-                    const total = SESSION_SERVING_CAP;
-                    const left = Math.max(0, item.portions_available ?? total);
-                    // "Going" counts only confirmed, paid guests (the same list the faces come from), so the number and the
-                    // faces always match. Seats held by bookings the host hasn't accepted only show in "seats left".
-                    const going = guests.reduce((sum, g) => sum + (g.seats || 1), 0);
+                    const left = Math.max(0, item.portions_available ?? SESSION_SERVING_CAP);
+                    if (left !== 0 && !showSeatsLeft(left)) return null;
                     const urgent = left > 0 && left <= 2;
-                    const bold = { fontFamily: fonts.bold, color: palette.ink } as const;
                     return (
-                      <View style={{ marginTop: 12, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                        {/* The people */}
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
-                          {guests.length === 0 ? (
-                            <View style={{ width: 32, height: 32, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#A89289', alignItems: 'center', justifyContent: 'center' }}>
-                              <Plus size={16} color="#8A7269" />
-                            </View>
-                          ) : (
-                            <SeatStack id={item.id} guests={guests} booked={going} size={32} maxFaces={3} overlapPx={14} />
-                          )}
-                          <Text style={{ ...type.body, fontFamily: fonts.regular, color: palette.bodyText, flex: 1, minWidth: 0 }} numberOfLines={2}>
-                            {guests.length === 0
-                              ? (left === 0 ? <Text style={bold}>Fully booked</Text> : <><Text style={bold}>Be the first</Text> at the table</>)
-                              : <><Text style={bold}>{going} guest{going === 1 ? '' : 's'}</Text> going</>}
-                          </Text>
-                        </View>
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                          <StoolIcon size={16} color={palette.accent} strokeWidth={1.8} />
-                          <Text style={{ ...type.meta, fontFamily: urgent || left === 0 ? fonts.bold : fonts.semibold, color: urgent ? palette.accent : palette.muted }}>
-                            {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
-                          </Text>
-                        </View>
+                      <View style={{ marginTop: 12, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(219,193,184,0.6)', flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <StoolIcon size={16} color={palette.accent} strokeWidth={1.8} />
+                        <Text style={{ ...type.meta, fontFamily: urgent || left === 0 ? fonts.bold : fonts.semibold, color: urgent ? palette.accent : palette.muted }}>
+                          {left === 0 ? 'Table full' : urgent ? `Only ${left} seat${left === 1 ? '' : 's'} left` : `${left} seats left`}
+                        </Text>
                       </View>
                     );
                   })()}

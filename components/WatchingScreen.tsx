@@ -16,6 +16,7 @@ import { getDishImage } from '@/constants/Images';
 import { palette, type, fonts } from '@/constants/theme';
 import { cardCurrencyLabel } from '@/lib/money';
 import { HOST_DAY_SELECT, isPastEvent, isBookingClosed } from '@/lib/eventTiming';
+import { showSeatsLeft } from '@/lib/seatsShown';
 
 const EDGE = 'rgba(194, 83, 39,0.35)';
 const TINT = 'rgba(194, 83, 39,0.12)';
@@ -112,7 +113,7 @@ export default function WatchingScreen({ showBack = true }: { showBack?: boolean
                         <Text style={{ ...type.card, fontFamily: fonts.bold, color: palette.ink }}>
                             <Text style={{ fontSize: 12 }}>{cardCurrencyLabel(l.currency)}{(l.currency || 'GHS').toUpperCase() === 'GHS' ? ' ' : ''}</Text>{l.price}<Text style={{ ...type.meta, color: palette.muted }}> / seat</Text>
                         </Text>
-                        {!faded && seatsLeft > 0 && (
+                        {!faded && showSeatsLeft(seatsLeft) && (
                             <Text style={{ ...type.micro, fontFamily: fonts.bold, color: seatsLeft <= 2 ? palette.accent : palette.muted }}>
                                 {seatsLeft <= 2 ? `Only ${seatsLeft} left` : `${seatsLeft} seats left`}
                             </Text>

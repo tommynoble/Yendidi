@@ -16,6 +16,7 @@ import { openConversationWithHost } from '@/lib/messaging';
 import { useCurrentUserId } from '@/lib/useCurrentUserId';
 import { useKitchenLandmarkAccess } from '@/lib/useKitchenLandmarkAccess';
 import { HOST_DAY_SELECT, forGuests } from '@/lib/eventTiming';
+import { showSeatsLeft } from '@/lib/seatsShown';
 
 const FAVORITE_COOKS_KEY = 'yendidii_favorite_cooks';
 
@@ -384,9 +385,8 @@ export default function CookProfileScreen() {
                                 const hour = start.getHours();
                                 const partOfDay = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
                                 const remaining = g.portions_available || 0;
-                                const booked = bookedByListing[g.id] || 0;
-                                const total = remaining + booked;
-                                const almostFull = remaining > 0 && remaining <= Math.max(2, Math.ceil(total * 0.25));
+                                // Never the total or a fill bar ("3 of 20"); seats left only once 5 or fewer remain (lib/seatsShown)
+                                const almostFull = showSeatsLeft(remaining);
                                 const soldOut = remaining === 0;
                                 const accent = palette.accent;
                                 const accentText = 'text-brand-accent';
@@ -428,28 +428,15 @@ export default function CookProfileScreen() {
                                             </View>
                                         ) : null}
 
-                                        {/* Seat tracker */}
-                                        <View className="gap-1.5">
-                                            <View className="flex-row items-center justify-between">
-                                                <Text className="text-micro text-brand-muted font-medium font-sans-medium">Availability</Text>
-                                                {soldOut || almostFull ? (
-                                                    <View className="flex-row items-center gap-1">
-                                                        <Hourglass size={12} color="#BA1A1A" />
-                                                        <Text className="text-micro text-error font-bold font-sans-bold">
-                                                            {soldOut ? 'Fully booked' : `Only ${remaining} of ${total} remaining`}
-                                                        </Text>
-                                                    </View>
-                                                ) : (
-                                                    <Text className="text-micro text-brand-accent font-bold font-sans-bold">{remaining} of {total} remaining</Text>
-                                                )}
+                                        {/* Seats left: only when the table is full or 5 or fewer seats remain */}
+                                        {(soldOut || almostFull) && (
+                                            <View className="flex-row items-center gap-1">
+                                                <Hourglass size={12} color="#BA1A1A" />
+                                                <Text className="text-micro text-error font-bold font-sans-bold">
+                                                    {soldOut ? 'Fully booked' : `Only ${remaining} seat${remaining === 1 ? '' : 's'} left`}
+                                                </Text>
                                             </View>
-                                            <View className="w-full h-2 rounded-full bg-brand-canvas overflow-hidden">
-                                                <View
-                                                    style={{ width: `${total > 0 ? (booked / total) * 100 : 0}%`, backgroundColor: soldOut || almostFull ? '#BA1A1A' : palette.accent }}
-                                                    className="h-full rounded-full"
-                                                />
-                                            </View>
-                                        </View>
+                                        )}
 
                                         {/* Reserve CTA */}
                                         <TouchableOpacity

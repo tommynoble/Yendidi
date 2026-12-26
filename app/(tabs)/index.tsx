@@ -41,6 +41,7 @@ import HostRow from '@/components/HostRow';
 import AnimatedHeartOverlay from '@/components/AnimatedHeartOverlay';
 import EventCardStyle2 from '@/components/EventCardStyle2';
 import EventCardCompact from '@/components/EventCardCompact';
+import { showSeatsLeft } from '@/lib/seatsShown';
 import { HOST_DAY_SELECT, eventDay, forGuests, isPastEvent } from '@/lib/eventTiming';
 import ShimmerBox from '@/components/ShimmerBox';
 import ShimmerImage from '@/components/ShimmerImage';
@@ -1658,12 +1659,14 @@ export default function HomeScreen() {
                             </View>
                             <View style={{ paddingHorizontal: 10, marginTop: 8, alignItems: 'center' }}>
                               <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: palette.ink, marginBottom: 3, textAlign: 'center' }} numberOfLines={2}>{hItem.title || hItem.name}</Text>
+                              {((hItem.order_deadline && isPotCountdownActive(hItem.order_deadline)) || showSeatsLeft(hItem.portions_available)) && (
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
                                 <Flame size={10} color="#BA1A1A" fill="#BA1A1A" />
                                 <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 10, color: '#BA1A1A' }} numberOfLines={1}>
                                   {hItem.order_deadline && isPotCountdownActive(hItem.order_deadline) ? formatPotCountdownBadge(hItem.order_deadline) : `${hItem.portions_available} seat${hItem.portions_available === 1 ? "" : "s"} left`}
                                 </Text>
                               </View>
+                              )}
                             </View>
                           </View>
                         </Pressable>
@@ -1703,14 +1706,14 @@ export default function HomeScreen() {
                                   <Star size={9} color={palette.accent} fill={palette.accent} />
                                   <Text style={{ fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 10, color: palette.accent }}>New</Text>
                                 </View>
-                              ) : (
+                              ) : ((hItem.order_deadline && isPotCountdownActive(hItem.order_deadline)) || showSeatsLeft(hItem.portions_available)) ? (
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
                                   <Flame size={10} color="#BA1A1A" fill="#BA1A1A" />
                                   <Text style={{ fontFamily: 'PlusJakartaSans_500Medium', fontSize: 10, color: '#BA1A1A' }} numberOfLines={1}>
                                     {hItem.order_deadline && isPotCountdownActive(hItem.order_deadline) ? formatPotCountdownBadge(hItem.order_deadline) : `${hItem.portions_available} seat${hItem.portions_available === 1 ? "" : "s"} left`}
                                   </Text>
                                 </View>
-                              )}
+                              ) : null}
                             </View>
                           </View>
                         </Pressable>

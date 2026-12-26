@@ -15,6 +15,7 @@ import { palette, type, fonts } from '@/constants/theme';
 import { IS_TABLET } from '@/lib/layout';
 import { formatMoney } from '@/lib/money';
 import { HOST_DAY_SELECT, forGuests } from '@/lib/eventTiming';
+import { showSeatsLeft } from '@/lib/seatsShown';
 
 // iPad sizes for the "gatherings near you" rows; phones keep 78 and the theme's meta size.
 const ROW_PHOTO = IS_TABLET ? 104 : 78;
@@ -645,7 +646,8 @@ export default function ExploreMapScreen() {
                                     {(() => {
                                         const first = selectedCook.listings[0];
                                         const when = parseEventAt(first?.order_deadline);
-                                        const seats = first?.portions_available;
+                                        // Seats left only once 5 or fewer remain (lib/seatsShown)
+                                        const seats = showSeatsLeft(first?.portions_available) ? first?.portions_available : null;
                                         if (!when && seats == null) return null;
                                         return (
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
